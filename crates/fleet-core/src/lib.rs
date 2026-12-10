@@ -40,6 +40,35 @@ pub fn discover(root: impl AsRef<Path>, max_depth: usize) -> io::Result<Discover
     Ok(result)
 }
 
+/// A repository and its working-tree status.
+#[derive(Debug)]
+pub struct Repository {
+    pub path: PathBuf,
+    pub status: Status,
+}
+
+/// Fleet results; any errors mean the result is incomplete.
+#[derive(Debug)]
+pub struct Fleet {
+    pub repositories: Vec<Repository>,
+    pub errors: Vec<DiscoveryError>,
+}
+
+/// Discover repositories and query their working-tree status.
+///
+/// Per-path failures are reported alongside successful results.
+pub fn scan(root: impl AsRef<Path>, max_depth: usize) -> io::Result<Fleet> {
+    let discovery = discover(root, max_depth)?;
+    let mut fleet = Fleet { repositories: Vec::new(), errors: discovery.errors };
+    for path in discovery.repositories {
+        match status(&path) {
+            Ok(status) => fleet.repositories.push(Repository { path, status }),
+            Err(error) => fleet.errors.push(DiscoveryError { path, error }),
+        }
+    }
+    Ok(fleet)
+}
+
 fn walk(path: &Path, depth: usize, max_depth: usize, result: &mut Discovery) {
     match fs::metadata(path.join(".git")) {
         Ok(marker) if marker.is_dir() || marker.is_file() => {
