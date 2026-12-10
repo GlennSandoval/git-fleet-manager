@@ -6,6 +6,11 @@
 //! responsibility; preflights can race other processes and do not make a fleet
 //! operation transactional.
 
+/// Confirmed staging and unstaging operations.
+pub mod staging;
+/// Confirmed repository workflow operations.
+pub mod workflows;
+
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};

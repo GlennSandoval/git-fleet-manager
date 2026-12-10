@@ -46,6 +46,13 @@ the caller's protected-name policy and Git's non-force checks. Applications
 must obtain confirmation before mutations. Actions report each repository's
 outcome independently; preflight checks cannot prevent concurrent changes.
 Clean preview lists untracked, non-ignored files without deleting them.
+Single-repository workflows also support file and selected-line or hunk
+staging and unstaging, commits, local branch checkout, stash creation and
+application, and non-force push. Selection previews detect stale diffs but
+cannot lock out concurrent writers; unsupported partial diffs require whole
+file operations. Stash application uses an immutable object ID; pop and drop
+are not offered because concurrent reflog changes can change their target.
+Git failures can leave partial effects, including conflicts or remote updates.
 `apps/fleet-cli` does not yet provide fleet management commands. The earlier
 `git-monitor/git-fleet-manager` proof of concept explores additional
 capabilities, but its features and interfaces should not be assumed to exist
