@@ -5,6 +5,8 @@ mod fleet_roots;
 pub use fleet_roots::{scan_roots, IdentifiedRepository, MultiRootFleet, RepositoryId, RootConfig, RootDiscoveryError};
 mod activity;
 pub use activity::{Activity, ActivityBucket};
+mod activity_query;
+pub use activity_query::{query_activity, ActivityCommit, ActivityQuery};
 mod tags;
 pub use tags::{tags, Tag};
 mod worktree;

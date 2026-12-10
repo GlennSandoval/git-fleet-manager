@@ -31,6 +31,9 @@ Missing defaults and inconclusive shallow history produce an unknown state;
 analysis does not recommend or perform deletion.
 `Snapshot` resolves a revision once and browses trees and bounded file contents
 at that commit, independently of subsequent ref or working-tree changes.
+`query_activity` filters non-merge commits reachable from all refs by exact
+author email and committer time. It reports errors instead of presenting
+shallow or otherwise incomplete history as complete.
 `apps/fleet-cli` does not yet provide fleet management commands. The earlier
 `git-monitor/git-fleet-manager` proof of concept explores additional
 capabilities, but its features and interfaces should not be assumed to exist
