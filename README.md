@@ -53,6 +53,9 @@ cannot lock out concurrent writers; unsupported partial diffs require whole
 file operations. Stash application uses an immutable object ID; pop and drop
 are not offered because concurrent reflog changes can change their target.
 Git failures can leave partial effects, including conflicts or remote updates.
+`lazyfleet` provides a keyboard-driven terminal shell. Run it with
+`cargo run -p lazyfleet`; Tab switches panes and q exits. Fleet discovery and
+repository details are not yet connected.
 `apps/fleet-cli` does not yet provide fleet management commands. The earlier
 `git-monitor/git-fleet-manager` proof of concept explores additional
 capabilities, but its features and interfaces should not be assumed to exist
