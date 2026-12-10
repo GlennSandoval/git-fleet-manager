@@ -29,6 +29,8 @@ error rather than silently crossing a boundary.
 names, and merge state relative to the first available configured default.
 Missing defaults and inconclusive shallow history produce an unknown state;
 analysis does not recommend or perform deletion.
+`Snapshot` resolves a revision once and browses trees and bounded file contents
+at that commit, independently of subsequent ref or working-tree changes.
 `apps/fleet-cli` does not yet provide fleet management commands. The earlier
 `git-monitor/git-fleet-manager` proof of concept explores additional
 capabilities, but its features and interfaces should not be assumed to exist

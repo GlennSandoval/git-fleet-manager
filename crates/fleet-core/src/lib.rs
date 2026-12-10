@@ -23,6 +23,8 @@ mod branch_analysis;
 pub use branch_analysis::{analyse_branches, BranchAnalysis, BranchPolicy, MergeState};
 mod commit;
 pub use commit::{head_commit, recent_commits, Commit};
+mod snapshot;
+pub use snapshot::{Snapshot, SnapshotError, TreeEntry, TreeEntryKind};
 mod upstream;
 pub use upstream::{upstream, Upstream};
 mod tracked;
