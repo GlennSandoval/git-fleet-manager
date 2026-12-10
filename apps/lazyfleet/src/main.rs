@@ -1,4 +1,5 @@
 mod config;
+mod details;
 mod terminal;
 mod ui;
 

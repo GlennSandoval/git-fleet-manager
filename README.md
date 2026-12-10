@@ -58,6 +58,8 @@ On first run, enter a stable root ID, directory, maximum depth and
 comma-separated excluded directory names. Press `a` to add another root,
 `r` to refresh, `/` to search, Tab to switch panes and `q` to quit. Fleet
 state updates through `fleet-watch`; stale observations and errors are shown.
+In the repository pane, Left and Right change detail sections and Up and Down
+scroll. Details load separately for the selected repository; `r` reloads them.
 Configuration is stored
 in `$XDG_CONFIG_HOME/lazyfleet/config.toml`, or
 `~/.config/lazyfleet/config.toml` when `XDG_CONFIG_HOME` is unset. Root paths

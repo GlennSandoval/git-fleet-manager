@@ -1,4 +1,4 @@
-use std::{num::NonZeroUsize, path::PathBuf, time::Duration};
+use std::{num::NonZeroUsize, path::PathBuf, sync::mpsc::{self, Receiver, TryRecvError}, time::Duration};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use fleet_core::{DiscoveryOptions, Head, RepositoryId, RootConfig};
@@ -10,7 +10,7 @@ use ratatui::{
     Frame,
 };
 
-use crate::config;
+use crate::{config, details::{self, Details, Section}};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Pane {
@@ -43,6 +43,25 @@ struct Entry {
     label: String,
 }
 
+const SECTIONS: [Section; 9] = [
+    Section::Status, Section::Staged, Section::Unstaged, Section::Branches,
+    Section::History, Section::Stashes, Section::Remotes, Section::Tags, Section::Worktrees,
+];
+
+fn section_name(section: Section) -> &'static str {
+    match section {
+        Section::Status => "Status", Section::Staged => "Staged", Section::Unstaged => "Unstaged",
+        Section::Branches => "Branches", Section::History => "History", Section::Stashes => "Stashes",
+        Section::Remotes => "Remotes", Section::Tags => "Tags", Section::Worktrees => "Worktrees",
+    }
+}
+
+enum DetailState {
+    Loading(Receiver<Details>),
+    Ready(Details),
+    Failed,
+}
+
 impl Default for Setup {
     fn default() -> Self {
         Self { field: Field::Id, input: String::new(), id: String::new(), path: PathBuf::new(), depth: 0, error: None }
@@ -59,6 +78,9 @@ pub struct App {
     load_failed: bool,
     selected: usize,
     detail_scroll: u16,
+    detail_section: usize,
+    detail_target: Option<(RepositoryId, PathBuf)>,
+    detail_state: Option<DetailState>,
     search: String,
     searching: bool,
 }
@@ -68,6 +90,7 @@ impl Default for App {
         let mut app = Self {
             focused: Pane::Fleets, roots: Vec::new(), monitor: None, snapshot: None, setup: None,
             message: None, load_failed: false, selected: 0, detail_scroll: 0,
+            detail_section: 0, detail_target: None, detail_state: None,
             search: String::new(), searching: false,
         };
         app.load();
@@ -100,6 +123,8 @@ impl App {
         self.monitor = None;
         self.snapshot = None;
         self.detail_scroll = 0;
+        self.detail_target = None;
+        self.detail_state = None;
         if self.roots.is_empty() {
             self.message = Some("No roots configured. Press a to add one.".into());
             return;
@@ -111,6 +136,7 @@ impl App {
                 self.snapshot = Some(monitor.snapshot());
                 self.monitor = Some(monitor);
                 self.reselect(selected);
+                self.sync_details();
             }
             Err(error) => self.message = Some(format!("Scan failed; results unavailable: {error}. Press r to retry.")),
         }
@@ -122,6 +148,7 @@ impl App {
         } else {
             self.start_monitor();
         }
+        self.reload_details();
     }
 
     /// Copy the latest background observation without performing a scan.
@@ -129,12 +156,14 @@ impl App {
         if let Some(monitor) = &self.monitor {
             self.apply_snapshot(monitor.snapshot());
         }
+        self.poll_details();
     }
 
     fn apply_snapshot(&mut self, snapshot: MonitorSnapshot) {
         let selected = self.entries().get(self.selected).map(|entry| entry.id.clone());
         self.snapshot = Some(snapshot);
         self.reselect(selected);
+        self.sync_details();
     }
 
     fn reselect(&mut self, previous: Option<EntryId>) {
@@ -151,8 +180,45 @@ impl App {
         let selected = self.entries().get(self.selected).map(|entry| entry.id.clone());
         change(&mut self.search);
         self.reselect(selected);
+        self.sync_details();
     }
 
+
+    fn sync_details(&mut self) {
+        let target = match self.entries().get(self.selected).map(|entry| &entry.id) {
+            Some(EntryId::Repository(id)) => self.snapshot.as_ref().and_then(|snapshot| {
+                snapshot.repositories.iter().find(|repo| &repo.id == id)
+                    .map(|repo| (id.clone(), repo.path.clone()))
+            }),
+            _ => None,
+        };
+        if target != self.detail_target {
+            self.detail_target = target;
+            self.detail_scroll = 0;
+            self.reload_details();
+        }
+    }
+
+    fn reload_details(&mut self) {
+        self.detail_state = self.detail_target.as_ref().map(|(_, path)| {
+            let path = path.clone();
+            let (sender, receiver) = mpsc::channel();
+            std::thread::spawn(move || { let _ = sender.send(details::load(&path)); });
+            DetailState::Loading(receiver)
+        });
+    }
+
+    fn poll_details(&mut self) {
+        let result = match &self.detail_state {
+            Some(DetailState::Loading(receiver)) => receiver.try_recv(),
+            _ => return,
+        };
+        match result {
+            Ok(details) => self.detail_state = Some(DetailState::Ready(details)),
+            Err(TryRecvError::Disconnected) => self.detail_state = Some(DetailState::Failed),
+            Err(TryRecvError::Empty) => {}
+        }
+    }
     fn submit_setup(&mut self) {
         let setup = self.setup.as_mut().unwrap();
         setup.error = None;
@@ -227,8 +293,17 @@ impl App {
             KeyCode::Up if self.focused == Pane::Fleets => { self.selected = self.selected.saturating_sub(1); self.detail_scroll = 0; }
             KeyCode::Down if self.focused == Pane::Repository => self.detail_scroll = self.detail_scroll.saturating_add(1),
             KeyCode::Up if self.focused == Pane::Repository => self.detail_scroll = self.detail_scroll.saturating_sub(1),
+            KeyCode::Right | KeyCode::Char('l') if self.focused == Pane::Repository => {
+                self.detail_section = (self.detail_section + 1) % SECTIONS.len();
+                self.detail_scroll = 0;
+            }
+            KeyCode::Left | KeyCode::Char('h') if self.focused == Pane::Repository => {
+                self.detail_section = (self.detail_section + SECTIONS.len() - 1) % SECTIONS.len();
+                self.detail_scroll = 0;
+            }
             _ => {}
         }
+        self.sync_details();
         false
     }
 
@@ -286,6 +361,18 @@ impl App {
                     ("branches", r.branches.as_ref().err()), ("remotes", r.remotes.as_ref().err()),
                     ("stash", r.stash_count.as_ref().err()), ("upstream", r.upstream.as_ref().err()),
                 ] { if let Some(error) = error { text.push_str(&format!("{name} unavailable: {error}\n")); } }
+                let section = SECTIONS[self.detail_section];
+                text.push_str(&format!("\n< {} >\n", section_name(section)));
+                match &self.detail_state {
+                    Some(DetailState::Loading(_)) => text.push_str("Loading...\n"),
+                    Some(DetailState::Failed) | None => text.push_str("Details unavailable. Press r to retry.\n"),
+                    Some(DetailState::Ready(details)) => match details.sections.iter().find(|(name, _)| *name == section) {
+                        Some((_, Ok(content))) if !content.trim().is_empty() => text.push_str(content),
+                        Some((_, Ok(_))) => text.push_str("No entries."),
+                        Some((_, Err(error))) => text.push_str(&format!("Unavailable: {error}")),
+                        None => text.push_str("Details unavailable."),
+                    },
+                }
                 text
             }
             Some(EntryId::Error(error)) => format!("Discovery incomplete\nError: {error}"),
@@ -331,9 +418,11 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
         };
         format!("Add root\n{prompt}\n{}\n{}\nEnter: next/save  Esc: cancel", setup.input, setup.error.as_deref().unwrap_or(""))
     } else { app.details() };
-    frame.render_widget(Paragraph::new(detail).block(block(" Repository ".to_string(), Pane::Repository)).wrap(Wrap { trim: false }).scroll((if app.setup.is_some() { 0 } else { app.detail_scroll }, 0)), panes[1]);
+    let title = if app.setup.is_some() { " Repository ".to_string() } else { format!(" Repository / {} ", section_name(SECTIONS[app.detail_section])) };
+    frame.render_widget(Paragraph::new(detail).block(block(title, Pane::Repository)).wrap(Wrap { trim: false }).scroll((if app.setup.is_some() { 0 } else { app.detail_scroll }, 0)), panes[1]);
+
     if show_help {
-        let help = if app.setup.is_some() { " Enter: next/save  Esc: cancel" } else if app.searching { " Type to filter  Enter: accept  Esc: clear" } else if area.width < 38 { "/ search  Tab switch  r refresh  q quit" } else { " Tab: switch pane  Up/Down: select/scroll  /: search  a: add root  r: refresh  q: quit" };
+        let help = if app.setup.is_some() { " Enter: next/save  Esc: cancel" } else if app.searching { " Type to filter  Enter: accept  Esc: clear" } else if area.width < 38 { "Tab switch  ←/→ section  r refresh" } else { " Tab: pane  Up/Down: select/scroll  Left/Right: section  /: search  a: add root  r: refresh  q: quit" };
         frame.render_widget(Paragraph::new(help), sections[2]);
     }
 }
@@ -345,7 +434,7 @@ mod tests {
     use ratatui::{backend::TestBackend, Terminal};
 
     fn empty_app() -> App {
-        App { focused: Pane::Fleets, roots: Vec::new(), monitor: None, snapshot: None, setup: None, message: None, load_failed: false, selected: 0, detail_scroll: 0, search: String::new(), searching: false }
+        App { focused: Pane::Fleets, roots: Vec::new(), monitor: None, snapshot: None, setup: None, message: None, load_failed: false, selected: 0, detail_scroll: 0, detail_section: 0, detail_target: None, detail_state: None, search: String::new(), searching: false }
     }
     fn key(code: KeyCode) -> KeyEvent { KeyEvent::new(code, KeyModifiers::NONE) }
     fn type_text(app: &mut App, text: &str) { for c in text.chars() { app.handle(key(KeyCode::Char(c))); } }
@@ -390,6 +479,56 @@ mod tests {
 
     fn snapshot(repositories: Vec<fleet_watch::MonitoredRepository>) -> MonitorSnapshot {
         MonitorSnapshot { repositories, ..MonitorSnapshot::default() }
+    }
+
+    #[test]
+    fn details_sections_navigate_and_show_empty_and_errors() {
+        let mut app = empty_app();
+        app.apply_snapshot(snapshot(vec![repository("work", "project", "main")]));
+        app.detail_state = Some(DetailState::Ready(Details { sections: vec![
+            (Section::Status, Ok("working tree".into())),
+            (Section::Staged, Ok(String::new())),
+            (Section::Unstaged, Err("permission denied".into())),
+        ] }));
+        assert!(app.details().contains("working tree"));
+        app.handle(key(KeyCode::Tab));
+        app.handle(key(KeyCode::Down));
+        app.handle(key(KeyCode::Right));
+        assert_eq!(app.detail_scroll, 0);
+        assert!(app.details().contains("No entries."));
+        app.handle(key(KeyCode::Right));
+        assert!(app.details().contains("Unavailable: permission denied"));
+        app.handle(key(KeyCode::Left));
+        assert!(app.details().contains("No entries."));
+    }
+
+    #[test]
+    fn changing_selection_discards_old_result_and_disconnection_is_visible() {
+        let mut app = empty_app();
+        app.apply_snapshot(snapshot(vec![repository("work", "first", "main"), repository("work", "second", "main")]));
+        let (old_sender, old_receiver) = mpsc::channel();
+        app.detail_state = Some(DetailState::Loading(old_receiver));
+        app.handle(key(KeyCode::Down));
+        assert!(old_sender.send(Details { sections: vec![(Section::Status, Ok("old result".into()))] }).is_err());
+        let (sender, receiver) = mpsc::channel();
+        app.detail_state = Some(DetailState::Loading(receiver));
+        assert!(app.details().contains("Loading..."));
+        drop(sender);
+        app.poll_details();
+        assert!(app.details().contains("Details unavailable. Press r to retry."));
+    }
+
+    #[test]
+    fn loading_result_is_applied_and_refresh_replaces_it() {
+        let mut app = empty_app();
+        app.apply_snapshot(snapshot(vec![repository("work", "project", "main")]));
+        let (sender, receiver) = mpsc::channel();
+        app.detail_state = Some(DetailState::Loading(receiver));
+        assert!(sender.send(Details { sections: vec![(Section::Status, Ok("new result".into()))] }).is_ok());
+        app.poll_details();
+        assert!(app.details().contains("new result"));
+        app.reload_details();
+        assert!(app.details().contains("Loading..."));
     }
 
     #[test]
