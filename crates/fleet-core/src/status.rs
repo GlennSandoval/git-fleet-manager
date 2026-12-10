@@ -1,6 +1,8 @@
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
+
+use crate::git::{output, path_from_bytes};
 
 /// Repository-relative paths with changes in the index or working tree.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -16,28 +18,12 @@ pub struct Status {
 /// subdirectory. Renames are represented by their destination. Git must be
 /// available on PATH; failed or incomplete queries return an error.
 pub fn status(path: impl AsRef<Path>) -> io::Result<Status> {
-    let mut child = Command::new("git")
-        .arg("-C").arg(path.as_ref())
+    let mut command = Command::new("git");
+    command.arg("-C").arg(path.as_ref())
         .args(["status", "--porcelain=v1", "-z", "--untracked-files=all"])
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    let stderr = child.stderr.take().unwrap();
-    let reader = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        stderr.take(64 * 1024).read_to_end(&mut bytes).map(|_| bytes)
-    });
-    let mut output = Vec::new();
-    let read = child.stdout.take().unwrap().take(16 * 1024 * 1024 + 1).read_to_end(&mut output);
-    if read.is_err() || output.len() > 16 * 1024 * 1024 { let _ = child.kill(); }
-    let exit = child.wait()?;
-    let stderr = reader.join().map_err(|_| io::Error::other("Git stderr reader failed"))??;
-    read?;
-    if output.len() > 16 * 1024 * 1024 { return Err(io::Error::other("Git status output exceeds the size limit")); }
-    if !exit.success() {
-        return Err(io::Error::other(format!("git status failed ({exit}): {}", String::from_utf8_lossy(&stderr).trim())));
-    }
-    parse(&output)
+        .env("GIT_OPTIONAL_LOCKS", "0");
+    parse(&output(&mut command, "status")?)
 }
 
 fn parse(raw: &[u8]) -> io::Result<Status> {
@@ -57,9 +43,3 @@ fn parse(raw: &[u8]) -> io::Result<Status> {
     Ok(result)
 }
 
-fn path_from_bytes(bytes: &[u8]) -> io::Result<PathBuf> {
-    #[cfg(unix)]
-    { use std::os::unix::ffi::OsStringExt; Ok(PathBuf::from(std::ffi::OsString::from_vec(bytes.to_vec()))) }
-    #[cfg(not(unix))]
-    { String::from_utf8(bytes.to_vec()).map(PathBuf::from).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)) }
-}

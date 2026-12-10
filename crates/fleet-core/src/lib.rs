@@ -1,5 +1,8 @@
 //! Core functionality for working with fleets of local Git repositories.
 
+mod git;
+mod tracked;
+pub use tracked::tracked_paths;
 mod head;
 pub use head::{head, Head};
 mod status;

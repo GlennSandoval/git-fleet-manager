@@ -14,8 +14,8 @@ and services are examples of applications that could be built on the library.
 ## Project status
 
 This workspace is at an early stage. `crates/fleet-core` provides local
-repository discovery, working-tree status queries, and HEAD inspection;
-`apps/fleet-cli` does not yet provide fleet management commands. The earlier
+repository discovery, working-tree status, HEAD inspection, and tracked path
+queries. `apps/fleet-cli` does not yet provide fleet management commands. The earlier
 `git-monitor/git-fleet-manager` proof of concept explores additional
 capabilities, but its features and interfaces should not be assumed to exist
 in this workspace.
