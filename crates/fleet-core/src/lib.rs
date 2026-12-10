@@ -120,6 +120,48 @@ pub fn scan_with_options(root: impl AsRef<Path>, options: &DiscoveryOptions) -> 
     Ok(fleet)
 }
 
+/// Scan a fleet with a bounded number of concurrent repository queries.
+///
+/// Results use the same path order and error semantics as [`scan_with_options`].
+/// Each worker runs at most one Git query at a time. Discovery itself is
+/// sequential; status and HEAD are separate, non-atomic Git operations.
+pub fn scan_with_workers(
+    root: impl AsRef<Path>,
+    options: &DiscoveryOptions,
+    max_workers: std::num::NonZeroUsize,
+) -> io::Result<Fleet> {
+    if max_workers.get() == 1 {
+        return scan_with_options(root, options);
+    }
+    let discovery = discover_with_options(root, options)?;
+    let paths = discovery.repositories;
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results = std::sync::Mutex::new(Vec::with_capacity(paths.len()));
+    std::thread::scope(|scope| {
+        for _ in 0..max_workers.get().min(paths.len()) {
+            let paths = &paths;
+            let next = &next;
+            let results = &results;
+            scope.spawn(move || loop {
+                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(path) = paths.get(index) else { break };
+                let result = status(path).and_then(|status| head(path).map(|head| (status, head)));
+                results.lock().unwrap().push((index, result));
+            });
+        }
+    });
+    let mut results = results.into_inner().unwrap();
+    results.sort_unstable_by_key(|(index, _)| *index);
+    let mut fleet = Fleet { repositories: Vec::new(), errors: discovery.errors };
+    for (path, (_, result)) in paths.into_iter().zip(results) {
+        match result {
+            Ok((status, head)) => fleet.repositories.push(Repository { path, head, status }),
+            Err(error) => fleet.errors.push(DiscoveryError { path, error }),
+        }
+    }
+    Ok(fleet)
+}
+
 fn walk(path: &Path, depth: usize, options: &DiscoveryOptions, result: &mut Discovery) {
     let marker = path.join(".git");
     let is_repository = match fs::symlink_metadata(&marker) {

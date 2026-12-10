@@ -28,6 +28,16 @@ fn discovers_repositories_and_respects_depth() {
         vec![fs::canonicalize(root.join("group/repo")).unwrap()]
     );
     fs::create_dir_all(root.join("broken/.git")).unwrap();
+    fs::create_dir_all(root.join("second")).unwrap();
+    assert!(Command::new("git").args(["init", "-q"]).arg(root.join("second")).status().unwrap().success());
+    let options = fleet_core::DiscoveryOptions { max_depth: 2, exclude_dirs: Vec::new() };
+    let sequential = fleet_core::scan_with_options(&root, &options).unwrap();
+    for workers in [1, 2, 8] {
+        let parallel = fleet_core::scan_with_workers(&root, &options, std::num::NonZeroUsize::new(workers).unwrap()).unwrap();
+        assert_eq!(parallel.repositories.iter().map(|repo| &repo.path).collect::<Vec<_>>(), sequential.repositories.iter().map(|repo| &repo.path).collect::<Vec<_>>());
+        assert_eq!(parallel.errors.iter().map(|error| &error.path).collect::<Vec<_>>(), sequential.errors.iter().map(|error| &error.path).collect::<Vec<_>>());
+    }
+    fs::remove_dir_all(root.join("second")).unwrap();
     let fleet = fleet_core::scan(&root, 2).unwrap();
     assert_eq!(fleet.repositories.len(), 1);
     assert_eq!(fleet.repositories[0].path, fs::canonicalize(root.join("group/repo")).unwrap());
