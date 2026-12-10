@@ -64,10 +64,11 @@ pub fn discover_with_options(root: impl AsRef<Path>, options: &DiscoveryOptions)
     Ok(result)
 }
 
-/// A repository and its working-tree status.
+/// A repository's working-tree status and HEAD.
 #[derive(Debug)]
 pub struct Repository {
     pub path: PathBuf,
+    pub head: Head,
     pub status: Status,
 }
 
@@ -78,9 +79,10 @@ pub struct Fleet {
     pub errors: Vec<DiscoveryError>,
 }
 
-/// Discover repositories and query their working-tree status.
+/// Discover repositories and query their working-tree status and HEAD.
 ///
-/// Per-path failures are reported alongside successful results.
+/// Per-path failures are reported alongside successful results. Queries are
+/// separate Git operations and do not form an atomic snapshot.
 pub fn scan(root: impl AsRef<Path>, max_depth: usize) -> io::Result<Fleet> {
     scan_with_options(root, &DiscoveryOptions { max_depth, ..DiscoveryOptions::default() })
 }
@@ -90,8 +92,9 @@ pub fn scan_with_options(root: impl AsRef<Path>, options: &DiscoveryOptions) -> 
     let discovery = discover_with_options(root, options)?;
     let mut fleet = Fleet { repositories: Vec::new(), errors: discovery.errors };
     for path in discovery.repositories {
-        match status(&path) {
-            Ok(status) => fleet.repositories.push(Repository { path, status }),
+        let result = status(&path).and_then(|status| head(&path).map(|head| (status, head)));
+        match result {
+            Ok((status, head)) => fleet.repositories.push(Repository { path, head, status }),
             Err(error) => fleet.errors.push(DiscoveryError { path, error }),
         }
     }

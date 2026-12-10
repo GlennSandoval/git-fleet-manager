@@ -7,6 +7,7 @@ fn discovers_repositories_and_respects_depth() {
     let root = std::env::temp_dir().join(format!("fleet-core-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
     fs::create_dir_all(root.join("group/repo")).unwrap();
     assert!(Command::new("git").args(["init", "-q"]).arg(root.join("group/repo")).status().unwrap().success());
+    assert!(Command::new("git").arg("-C").arg(root.join("group/repo")).args(["symbolic-ref", "HEAD", "refs/heads/fleet-test"]).status().unwrap().success());
     assert!(fleet_core::discover(&root, 1).unwrap().repositories.is_empty());
     let found = fleet_core::discover(&root, 2).unwrap();
     assert!(found.errors.is_empty());
@@ -30,6 +31,7 @@ fn discovers_repositories_and_respects_depth() {
     let fleet = fleet_core::scan(&root, 2).unwrap();
     assert_eq!(fleet.repositories.len(), 1);
     assert_eq!(fleet.repositories[0].path, fs::canonicalize(root.join("group/repo")).unwrap());
+    assert_eq!(fleet.repositories[0].head, fleet_core::Head::Branch("fleet-test".into()));
     assert_eq!(fleet.errors.len(), 1);
     assert_eq!(fleet.errors[0].path, fs::canonicalize(root.join("broken")).unwrap());
     fs::remove_dir_all(root).unwrap();
