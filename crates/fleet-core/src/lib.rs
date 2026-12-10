@@ -108,16 +108,7 @@ pub fn scan(root: impl AsRef<Path>, max_depth: usize) -> io::Result<Fleet> {
 
 /// Scan a fleet using the given discovery options.
 pub fn scan_with_options(root: impl AsRef<Path>, options: &DiscoveryOptions) -> io::Result<Fleet> {
-    let discovery = discover_with_options(root, options)?;
-    let mut fleet = Fleet { repositories: Vec::new(), errors: discovery.errors };
-    for path in discovery.repositories {
-        let result = status(&path).and_then(|status| head(&path).map(|head| (status, head)));
-        match result {
-            Ok((status, head)) => fleet.repositories.push(Repository { path, head, status }),
-            Err(error) => fleet.errors.push(DiscoveryError { path, error }),
-        }
-    }
-    Ok(fleet)
+    scan_with_workers(root, options, std::num::NonZeroUsize::MIN)
 }
 
 /// Scan a fleet with a bounded number of concurrent repository queries.
@@ -130,11 +121,33 @@ pub fn scan_with_workers(
     options: &DiscoveryOptions,
     max_workers: std::num::NonZeroUsize,
 ) -> io::Result<Fleet> {
-    if max_workers.get() == 1 {
-        return scan_with_options(root, options);
-    }
     let discovery = discover_with_options(root, options)?;
-    let paths = discovery.repositories;
+    let mut fleet = inspect_repositories(discovery.repositories, max_workers);
+    let mut errors = discovery.errors;
+    errors.append(&mut fleet.errors);
+    fleet.errors = errors;
+    Ok(fleet)
+}
+
+/// Query known repository paths without traversing their parent directories.
+///
+/// Input order is preserved within the successful results and errors. Paths
+/// are reported as supplied and may name a working tree or a directory within
+/// it. Each input is queried independently, including duplicates.
+pub fn inspect_repositories(
+    paths: Vec<PathBuf>,
+    max_workers: std::num::NonZeroUsize,
+) -> Fleet {
+    if max_workers.get() == 1 {
+        let mut fleet = Fleet { repositories: Vec::new(), errors: Vec::new() };
+        for path in paths {
+            match inspect(&path) {
+                Ok((status, head)) => fleet.repositories.push(Repository { path, head, status }),
+                Err(error) => fleet.errors.push(DiscoveryError { path, error }),
+            }
+        }
+        return fleet;
+    }
     let next = std::sync::atomic::AtomicUsize::new(0);
     let results = std::sync::Mutex::new(Vec::with_capacity(paths.len()));
     std::thread::scope(|scope| {
@@ -145,21 +158,25 @@ pub fn scan_with_workers(
             scope.spawn(move || loop {
                 let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(path) = paths.get(index) else { break };
-                let result = status(path).and_then(|status| head(path).map(|head| (status, head)));
+                let result = inspect(path);
                 results.lock().unwrap().push((index, result));
             });
         }
     });
     let mut results = results.into_inner().unwrap();
     results.sort_unstable_by_key(|(index, _)| *index);
-    let mut fleet = Fleet { repositories: Vec::new(), errors: discovery.errors };
+    let mut fleet = Fleet { repositories: Vec::new(), errors: Vec::new() };
     for (path, (_, result)) in paths.into_iter().zip(results) {
         match result {
             Ok((status, head)) => fleet.repositories.push(Repository { path, head, status }),
             Err(error) => fleet.errors.push(DiscoveryError { path, error }),
         }
     }
-    Ok(fleet)
+    fleet
+}
+
+fn inspect(path: &Path) -> io::Result<(Status, Head)> {
+    status(path).and_then(|status| head(path).map(|head| (status, head)))
 }
 
 fn walk(path: &Path, depth: usize, options: &DiscoveryOptions, result: &mut Discovery) {

@@ -37,6 +37,16 @@ fn discovers_repositories_and_respects_depth() {
         assert_eq!(parallel.repositories.iter().map(|repo| &repo.path).collect::<Vec<_>>(), sequential.repositories.iter().map(|repo| &repo.path).collect::<Vec<_>>());
         assert_eq!(parallel.errors.iter().map(|error| &error.path).collect::<Vec<_>>(), sequential.errors.iter().map(|error| &error.path).collect::<Vec<_>>());
     }
+    for workers in [1, 2] {
+        let repo = root.join("group/repo");
+        let missing = root.join("missing");
+        let fleet = fleet_core::inspect_repositories(vec![repo.clone(), missing.clone(), repo.clone()], std::num::NonZeroUsize::new(workers).unwrap());
+        assert_eq!(fleet.repositories.iter().map(|item| &item.path).collect::<Vec<_>>(), vec![&repo, &repo]);
+        assert_eq!(fleet.errors.len(), 1);
+        assert_eq!(fleet.errors[0].path, missing);
+        let empty = fleet_core::inspect_repositories(Vec::new(), std::num::NonZeroUsize::new(workers).unwrap());
+        assert!(empty.repositories.is_empty() && empty.errors.is_empty());
+    }
     fs::remove_dir_all(root.join("second")).unwrap();
     let fleet = fleet_core::scan(&root, 2).unwrap();
     assert_eq!(fleet.repositories.len(), 1);
