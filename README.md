@@ -21,3 +21,127 @@ tracked paths.
 `git-monitor/git-fleet-manager` proof of concept explores additional
 capabilities, but its features and interfaces should not be assumed to exist
 in this workspace.
+
+## Planned fleet scan contract
+
+This section specifies the target contract for future fleet APIs. The current
+single-root `fleet-core` API does not yet implement all of it. CLI, terminal
+UI, dashboard and service consumers should be able to use the same scan
+results without depending on presentation or storage.
+
+### Roots and identity
+
+A fleet configuration contains one or more roots, each with a unique,
+non-empty, persistent caller-supplied ID and a directory path. Validate the
+whole configuration before scanning: reject duplicate IDs, invalid or
+non-directory paths, and roots whose canonical paths are equal or nested.
+Canonicalise root paths before comparing them. A configuration error fails
+the request without presenting a partial fleet as a successful scan.
+
+A repository identity is the pair of root ID and root-relative repository
+path, represented losslessly using native path components; the empty relative
+path identifies a repository at the root itself. The pair, not a display name,
+remote URL, Git directory, or commit, is the identity. Linked worktrees at
+different paths therefore have different identities. IDs survive rescans and
+moving a root directory if its ID and relative paths stay the same. Renaming or
+moving a repository within or between roots, or changing a root ID, produces a
+new identity; no automatic rename matching or metadata transfer is implied.
+Callers must preserve root IDs across configuration changes. This is a
+location identity, not proof that the same repository still occupies a path.
+
+### Discovery scope
+
+Each root has an explicit maximum depth and exclusion policy. The root is
+depth zero and is checked even if its name is hidden or excluded. Check
+directories through the maximum depth, inclusive. A `.git` directory or file
+marks a candidate worktree; inspection validates it. Stop descending at a
+candidate, so nested repositories and submodules below it are outside the
+scan. Bare repositories are outside this discovery contract.
+
+Skip hidden child directories and caller-specified exact directory names at
+any depth; names are native filesystem names, not globs or paths. Do not follow
+child directory symlinks or cross filesystem boundaries. A root path may
+itself resolve through a symlink during canonicalisation. Report failures to
+inspect entries, including broken symlinks, with their paths; a deliberately
+excluded entry is not a failure. Shallow browsing uses the same policy and
+reports direct child directories as candidates, ordinary directories,
+excluded entries, or inaccessible entries. It does not traverse candidates,
+excluded paths, symlinks, or filesystem boundaries, and returns no children
+at the depth limit.
+
+Completeness is relative to the recorded roots and policies, not the whole
+filesystem. Paths outside that scope, including excluded, depth-limited and
+repository-descendant paths, cannot be inferred absent. A traversal error
+makes the affected path and its descendants non-authoritative; if an entry
+cannot be named, its parent subtree is non-authoritative. A changed discovery
+policy does not prove that newly excluded repositories were deleted.
+
+### Summaries and failures
+
+A scan result identifies its roots and discovery policy, scan start and finish
+times, discovered repository identities, and path-scoped discovery and
+inspection errors. Each discovered candidate has an outcome even when
+inspection fails. Successful summary fields comprise:
+
+- Identity, root-relative and resolved working-tree paths, and a display name.
+- HEAD state (branch, detached commit, or unborn branch) and working-tree
+  staged, unstaged and untracked status.
+- Latest commit ID, message, author and commit time; total commits and
+  contributor count reachable from HEAD; and timestamped activity buckets.
+- Local branch information, including current branch and last commit time;
+  configured remotes and their URLs; stash count; and upstream identity and
+  ahead/behind counts when an upstream exists.
+
+Activity buckets must include their time boundaries and counting rules; branch
+age and staleness require an explicit reference time and threshold. Commit and
+contributor counts must state their revision and merge/author rules. An
+unborn HEAD has no latest commit and no reachable commits; a detached HEAD
+has no current branch; no upstream or remote is a valid absence. These are
+distinct from an unavailable field. Do not replace a failed query with clean
+status, zero counts, empty strings or an absent upstream.
+
+Represent each independently collected field or coherent field group as a
+value, a valid absence, or a failure with its operation and error. Preserve
+successful fields when another query fails and mark the repository summary
+incomplete. An inspection failure does not erase the discovered identity.
+Discovery failures affect membership completeness; inspection failures affect
+summary completeness, not proof that the candidate was discovered. Results
+are read-only observations: separate Git and filesystem operations are not an
+atomic snapshot and may observe concurrent changes.
+
+### Freshness, refresh and concurrency
+
+One-shot scans return observations with their collection time. A refresh layer
+may retain a previous value after a failed refresh, but must identify it as
+stale, retain its original observation time, and report the refresh failure.
+Never label retained data as freshly collected. Reconciliation may mark a
+previously known repository missing only when its location was covered by a
+successful, comparable discovery scope; errors or policy changes that exclude
+that location are not evidence of deletion.
+
+Bound concurrent repository inspection by a caller-configured non-zero worker
+limit; each worker runs at most one Git operation at a time. The limit applies
+across all roots of one scan, not separately per root. Result ordering must be
+deterministic regardless of completion order, using root ID and relative path;
+errors carry enough root, path and operation context to identify their scope.
+Neither concurrency nor a successful scan implies an atomic fleet snapshot.
+Overlapping refreshes must not let an older observation overwrite a newer one.
+
+### Crate boundaries and open decisions
+
+`fleet-core` owns the read-only, in-process discovery, inspection and result
+contracts, including bounded one-shot scans and inspection of known paths. It
+must not require a UI, database, network service or background runtime.
+Applications own presentation and configuration. Live watching, scheduling,
+reconciliation and stale-result retention belong in a separate orchestration
+layer built on core; persistent user metadata belongs in a separate storage
+layer keyed by repository identity. Those layers may be crates or application
+components; their exact APIs and dependencies remain open.
+
+The exact summary types, activity bucket defaults and counting rules, branch
+staleness policy, serialisation of native paths, filesystem-boundary support on
+each platform, and watcher and storage implementations remain to be decided
+by the corresponding implementation work. An implementation must expose any
+platform limitation rather than silently claiming a boundary was enforced.
+The proof of concept informs these choices but is not an API compatibility
+requirement.
