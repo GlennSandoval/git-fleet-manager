@@ -41,18 +41,18 @@ fn discovers_repositories_and_respects_depth() {
         let repo = root.join("group/repo");
         let missing = root.join("missing");
         let fleet = fleet_core::inspect_repositories(vec![repo.clone(), missing.clone(), repo.clone()], std::num::NonZeroUsize::new(workers).unwrap());
-        assert_eq!(fleet.repositories.iter().map(|item| &item.path).collect::<Vec<_>>(), vec![&repo, &repo]);
-        assert_eq!(fleet.errors.len(), 1);
-        assert_eq!(fleet.errors[0].path, missing);
+        assert_eq!(fleet.repositories.iter().map(|item| &item.path).collect::<Vec<_>>(), vec![&repo, &missing, &repo]);
+        assert!(fleet.repositories[1].status.is_err());
+        assert!(fleet.errors.is_empty());
         let empty = fleet_core::inspect_repositories(Vec::new(), std::num::NonZeroUsize::new(workers).unwrap());
         assert!(empty.repositories.is_empty() && empty.errors.is_empty());
     }
     fs::remove_dir_all(root.join("second")).unwrap();
     let fleet = fleet_core::scan(&root, 2).unwrap();
-    assert_eq!(fleet.repositories.len(), 1);
-    assert_eq!(fleet.repositories[0].path, fs::canonicalize(root.join("group/repo")).unwrap());
-    assert_eq!(fleet.repositories[0].head, fleet_core::Head::Branch("fleet-test".into()));
-    assert_eq!(fleet.errors.len(), 1);
-    assert_eq!(fleet.errors[0].path, fs::canonicalize(root.join("broken")).unwrap());
+    assert_eq!(fleet.repositories.len(), 2);
+    assert_eq!(fleet.repositories[1].path, fs::canonicalize(root.join("group/repo")).unwrap());
+    assert_eq!(fleet.repositories[1].head.as_ref().unwrap(), &fleet_core::Head::Branch("fleet-test".into()));
+    assert!(fleet.repositories[0].status.is_err());
+    assert!(fleet.errors.is_empty());
     fs::remove_dir_all(root).unwrap();
 }

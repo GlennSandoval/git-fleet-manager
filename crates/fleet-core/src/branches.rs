@@ -11,6 +11,8 @@ pub struct Branch {
     pub name: String,
     /// Full object ID of the branch tip.
     pub tip: String,
+    /// Committer timestamp of the tip, in seconds since the Unix epoch.
+    pub last_commit_time: i64,
     /// Whether this branch is checked out in the queried worktree.
     pub is_current: bool,
 }
@@ -22,7 +24,7 @@ pub struct Branch {
 pub fn branches(path: impl AsRef<Path>) -> io::Result<Vec<Branch>> {
     let mut command = Command::new("git");
     command.arg("-C").arg(path.as_ref()).args([
-        "for-each-ref", "--sort=refname", "--format=%(refname)%00%(objectname)%00%(HEAD)", "refs/heads/",
+        "for-each-ref", "--sort=refname", "--format=%(refname)%00%(objectname)%00%(HEAD)%00%(committerdate:unix)", "refs/heads/",
     ]).env("GIT_TERMINAL_PROMPT", "0");
     let bytes = output(&mut command, "for-each-ref")?;
     if !bytes.is_empty() && !bytes.ends_with(b"\n") { return Err(invalid()); }
@@ -37,8 +39,9 @@ pub fn branches(path: impl AsRef<Path>) -> io::Result<Vec<Branch>> {
             Some(" ") => false,
             _ => return Err(invalid()),
         };
+        let last_commit_time = fields.next().ok_or_else(invalid)?.parse().map_err(|_| invalid())?;
         if fields.next().is_some() { return Err(invalid()); }
-        Ok(Branch { name: name.to_owned(), tip: tip.to_owned(), is_current })
+        Ok(Branch { name: name.to_owned(), tip: tip.to_owned(), is_current, last_commit_time })
     }).collect()
 }
 

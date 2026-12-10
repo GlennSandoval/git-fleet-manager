@@ -17,11 +17,12 @@ fn lists_local_branches_and_current_worktree() {
     git(&root, &["config", "user.email", "test@example.com"]);
     git(&root, &["commit", "--allow-empty", "-qm", "initial"]);
     let tip = git(&root, &["rev-parse", "HEAD"]);
+    let last_commit_time = git(&root, &["show", "-s", "--format=%ct", "HEAD"]).parse().unwrap();
     git(&root, &["branch", "feature/test"]);
     let branches = fleet_core::branches(&root).unwrap();
     assert_eq!(branches, vec![
-        fleet_core::Branch { name: "feature/test".into(), tip: tip.clone(), is_current: false },
-        fleet_core::Branch { name: "main".into(), tip, is_current: true },
+        fleet_core::Branch { name: "feature/test".into(), tip: tip.clone(), is_current: false, last_commit_time },
+        fleet_core::Branch { name: "main".into(), tip, is_current: true, last_commit_time },
     ]);
     git(&root, &["checkout", "--detach", "-q"]);
     assert!(fleet_core::branches(&root).unwrap().iter().all(|branch| !branch.is_current));

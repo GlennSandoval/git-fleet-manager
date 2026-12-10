@@ -1,6 +1,8 @@
 //! Core functionality for working with fleets of local Git repositories.
 
 mod git;
+mod activity;
+pub use activity::{Activity, ActivityBucket};
 mod tags;
 pub use tags::{tags, Tag};
 mod worktree;
@@ -85,25 +87,33 @@ pub fn discover_with_options(root: impl AsRef<Path>, options: &DiscoveryOptions)
     Ok(result)
 }
 
-/// A repository's working-tree status and HEAD.
+/// Independently queried repository fields. An error identifies a failed
+/// operation rather than substituting an empty or clean value.
 #[derive(Debug)]
 pub struct Repository {
     pub path: PathBuf,
-    pub head: Head,
-    pub status: Status,
+    pub head: io::Result<Head>,
+    pub status: io::Result<Status>,
+    pub latest_commit: io::Result<Option<Commit>>,
+    pub activity: io::Result<Activity>,
+    pub branches: io::Result<Vec<Branch>>,
+    pub remotes: io::Result<Vec<Remote>>,
+    pub stash_count: io::Result<usize>,
+    pub upstream: io::Result<Option<Upstream>>,
 }
 
-/// Fleet results; any errors mean the result is incomplete.
+/// Fleet results; discovery errors and failed repository fields indicate
+/// incomplete results.
 #[derive(Debug)]
 pub struct Fleet {
     pub repositories: Vec<Repository>,
     pub errors: Vec<DiscoveryError>,
 }
 
-/// Discover repositories and query their working-tree status and HEAD.
+/// Discover repositories and query their summaries.
 ///
-/// Per-path failures are reported alongside successful results. Queries are
-/// separate Git operations and do not form an atomic snapshot.
+/// Discovery failures are reported separately from repository field failures.
+/// Separate Git operations do not form an atomic snapshot.
 pub fn scan(root: impl AsRef<Path>, max_depth: usize) -> io::Result<Fleet> {
     scan_with_options(root, &DiscoveryOptions { max_depth, ..DiscoveryOptions::default() })
 }
@@ -133,9 +143,9 @@ pub fn scan_with_workers(
 
 /// Query known repository paths without traversing their parent directories.
 ///
-/// Input order is preserved within the successful results and errors. Paths
-/// are reported as supplied and may name a working tree or a directory within
-/// it. Each input is queried independently, including duplicates.
+/// Input order is preserved. Paths are reported as supplied and may name a
+/// working tree or a directory within it. Each input is queried independently,
+/// including duplicates.
 pub fn inspect_repositories(
     paths: Vec<PathBuf>,
     max_workers: std::num::NonZeroUsize,
@@ -143,10 +153,7 @@ pub fn inspect_repositories(
     if max_workers.get() == 1 {
         let mut fleet = Fleet { repositories: Vec::new(), errors: Vec::new() };
         for path in paths {
-            match inspect(&path) {
-                Ok((status, head)) => fleet.repositories.push(Repository { path, head, status }),
-                Err(error) => fleet.errors.push(DiscoveryError { path, error }),
-            }
+            fleet.repositories.push(inspect(&path));
         }
         return fleet;
     }
@@ -168,17 +175,24 @@ pub fn inspect_repositories(
     let mut results = results.into_inner().unwrap();
     results.sort_unstable_by_key(|(index, _)| *index);
     let mut fleet = Fleet { repositories: Vec::new(), errors: Vec::new() };
-    for (path, (_, result)) in paths.into_iter().zip(results) {
-        match result {
-            Ok((status, head)) => fleet.repositories.push(Repository { path, head, status }),
-            Err(error) => fleet.errors.push(DiscoveryError { path, error }),
-        }
+    for (_, (_, result)) in paths.into_iter().zip(results) {
+        fleet.repositories.push(result);
     }
     fleet
 }
 
-fn inspect(path: &Path) -> io::Result<(Status, Head)> {
-    status(path).and_then(|status| head(path).map(|head| (status, head)))
+fn inspect(path: &Path) -> Repository {
+    Repository {
+        path: path.to_owned(),
+        head: head(path),
+        status: status(path),
+        latest_commit: activity::latest_commit(path),
+        activity: activity::activity(path),
+        branches: branches(path),
+        remotes: remotes(path),
+        stash_count: stashes(path).map(|items| items.len()),
+        upstream: upstream(path),
+    }
 }
 
 fn walk(path: &Path, depth: usize, options: &DiscoveryOptions, result: &mut Discovery) {

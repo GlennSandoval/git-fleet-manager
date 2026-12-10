@@ -17,6 +17,8 @@ This workspace is at an early stage. `crates/fleet-core` provides local
 repository discovery and queries for working-tree status and diffs, HEAD,
 local branches, commit history, stashes, remotes, upstream divergence, and
 tracked paths.
+Fleet scans also collect per-repository commit activity, branches, remotes,
+stash counts and upstream information, retaining individual query failures.
 `apps/fleet-cli` does not yet provide fleet management commands. The earlier
 `git-monitor/git-fleet-manager` proof of concept explores additional
 capabilities, but its features and interfaces should not be assumed to exist
