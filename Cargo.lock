@@ -386,6 +386,7 @@ name = "lazyfleet"
 version = "0.1.0"
 dependencies = [
  "crossterm",
+ "fleet-actions",
  "fleet-core",
  "fleet-watch",
  "ratatui",

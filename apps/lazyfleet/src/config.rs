@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 struct ConfigFile {
     #[serde(default)]
     roots: Vec<StoredRoot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    protected_branches: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -56,14 +58,31 @@ pub fn load() -> Result<Vec<RootConfig>, String> {
     load_from(&config_path()?)
 }
 
-fn load_from(path: &Path) -> Result<Vec<RootConfig>, String> {
+fn read_config(path: &Path) -> Result<Option<ConfigFile>, String> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("cannot read configuration {}: {error}", path.display())),
     };
-    let config: ConfigFile = toml::from_str(&text)
-        .map_err(|error| format!("invalid configuration {}: {error}", path.display()))?;
+    toml::from_str(&text)
+        .map(Some)
+        .map_err(|error| format!("invalid configuration {}: {error}", path.display()))
+}
+
+pub fn protected_branches() -> Result<Vec<String>, String> {
+    protected_branches_from(&config_path()?)
+}
+
+fn protected_branches_from(path: &Path) -> Result<Vec<String>, String> {
+    read_config(path)?
+        .and_then(|config| config.protected_branches)
+        .ok_or_else(|| format!("protected_branches is not configured in {}", path.display()))
+}
+
+fn load_from(path: &Path) -> Result<Vec<RootConfig>, String> {
+    let Some(config) = read_config(path)? else {
+        return Ok(Vec::new());
+    };
     Ok(config.roots.into_iter().map(|root| RootConfig {
         id: root.id,
         path: PathBuf::from(root.path),
@@ -95,7 +114,8 @@ fn save_to(path: &Path, roots: &[RootConfig]) -> Result<(), String> {
             exclude_dirs,
         })
     }).collect::<Result<Vec<_>, String>>()?;
-    let text = toml::to_string_pretty(&ConfigFile { roots })
+    let protected_branches = read_config(path)?.and_then(|config| config.protected_branches);
+    let text = toml::to_string_pretty(&ConfigFile { roots, protected_branches })
         .map_err(|error| format!("cannot encode configuration: {error}"))?;
     let directory = path.parent().ok_or("configuration path has no parent directory")?;
     fs::create_dir_all(directory)
@@ -191,6 +211,46 @@ mod tests {
         }
         save_to(&path, &[]).unwrap();
         assert!(load_from(&path).unwrap().is_empty());
+    }
+
+    #[test]
+    fn protected_branch_policy_requires_explicit_configuration() {
+        let dir = TempDir::new();
+        let path = dir.0.join("config.toml");
+        assert!(protected_branches_from(&path).unwrap_err().contains("not configured"));
+        fs::write(&path, "roots = []\n").unwrap();
+        assert!(protected_branches_from(&path).unwrap_err().contains("not configured"));
+        fs::write(&path, "protected_branches = []\n").unwrap();
+        assert_eq!(protected_branches_from(&path).unwrap(), Vec::<String>::new());
+        fs::write(&path, "protected_branches = [\"main\", \"release\"]\n").unwrap();
+        assert_eq!(protected_branches_from(&path).unwrap(), vec!["main", "release"]);
+    }
+
+    #[test]
+    fn saving_roots_preserves_protected_branch_policy() {
+        let dir = TempDir::new();
+        let path = dir.0.join("config.toml");
+        for policy in ["[]", "[\"main\", \"release\"]"] {
+            fs::write(&path, format!("protected_branches = {policy}\n")).unwrap();
+            let expected = protected_branches_from(&path).unwrap();
+            save_to(&path, &[root("work", dir.0.clone(), 2, &[])]).unwrap();
+            assert_eq!(protected_branches_from(&path).unwrap(), expected);
+            assert_eq!(load_from(&path).unwrap()[0].id, "work");
+            save_to(&path, &[]).unwrap();
+            assert_eq!(protected_branches_from(&path).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn saving_roots_does_not_overwrite_invalid_or_unknown_configuration() {
+        let dir = TempDir::new();
+        let path = dir.0.join("config.toml");
+        for text in ["protected_branches = [", "unknown = 1\n"] {
+            fs::write(&path, text).unwrap();
+            assert!(protected_branches_from(&path).is_err());
+            assert!(save_to(&path, &[]).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        }
     }
 
     #[test]

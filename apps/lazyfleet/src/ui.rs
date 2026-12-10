@@ -10,7 +10,7 @@ use ratatui::{
     Frame,
 };
 
-use crate::{config, details::{self, Details, Section}};
+use crate::{action_ui::ActionUi, config, details::{self, Details, Section}};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Pane {
@@ -83,6 +83,8 @@ pub struct App {
     detail_state: Option<DetailState>,
     search: String,
     searching: bool,
+    action: Option<ActionUi>,
+    help: bool,
 }
 
 impl Default for App {
@@ -91,7 +93,7 @@ impl Default for App {
             focused: Pane::Fleets, roots: Vec::new(), monitor: None, snapshot: None, setup: None,
             message: None, load_failed: false, selected: 0, detail_scroll: 0,
             detail_section: 0, detail_target: None, detail_state: None,
-            search: String::new(), searching: false,
+            search: String::new(), searching: false, action: None, help: false,
         };
         app.load();
         app
@@ -157,6 +159,7 @@ impl App {
             self.apply_snapshot(monitor.snapshot());
         }
         self.poll_details();
+        if self.action.as_mut().is_some_and(ActionUi::poll) { self.refresh(); }
     }
 
     fn apply_snapshot(&mut self, snapshot: MonitorSnapshot) {
@@ -259,6 +262,15 @@ impl App {
     /// Handle a key and return whether the application should quit.
     pub fn handle(&mut self, key: KeyEvent) -> bool {
         if !matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) { return false; }
+        if self.help {
+            match key.code {
+                KeyCode::Esc | KeyCode::Char('?') => { self.help = false; self.detail_scroll = 0; }
+                KeyCode::Down => self.detail_scroll = self.detail_scroll.saturating_add(1),
+                KeyCode::Up => self.detail_scroll = self.detail_scroll.saturating_sub(1),
+                _ => {}
+            }
+            return false;
+        }
         if let Some(setup) = &mut self.setup {
             match key.code {
                 KeyCode::Esc => self.setup = None,
@@ -267,6 +279,10 @@ impl App {
                 KeyCode::Char(c) if !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => setup.input.push(c),
                 _ => {}
             }
+            return false;
+        }
+        if let Some(action) = &mut self.action {
+            if action.handle(key) { self.action = None; }
             return false;
         }
         if self.searching {
@@ -280,8 +296,13 @@ impl App {
             return false;
         }
         match key.code {
+            KeyCode::Char('?') => { self.help = true; self.detail_scroll = 0; }
             KeyCode::Char('q') => return true,
             KeyCode::Tab | KeyCode::BackTab => self.focused = match self.focused { Pane::Fleets => Pane::Repository, Pane::Repository => Pane::Fleets },
+            KeyCode::Char('x') => {
+                if let Some((_, path)) = &self.detail_target { self.action = Some(ActionUi::new(path.clone())); }
+                else { self.message = Some("Select a repository before opening actions.".into()); }
+            }
             KeyCode::Char('a') if !self.load_failed => self.setup = Some(Setup::default()),
             KeyCode::Char('r') if self.load_failed => self.load(),
             KeyCode::Char('r') => self.refresh(),
@@ -417,12 +438,15 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
             Field::Exclusions => "Excluded directory names (comma-separated; blank for none):",
         };
         format!("Add root\n{prompt}\n{}\n{}\nEnter: next/save  Esc: cancel", setup.input, setup.error.as_deref().unwrap_or(""))
+    } else if let Some(action) = &app.action { action.text() } else if app.help {
+        "Keyboard help\nTab: switch panes\nUp/Down: select or scroll\nLeft/Right: detail section\n/: search; Enter: accept; Esc: clear\nx: repository actions\na: add root\nr: refresh\nq: quit\n?: close help".into()
     } else { app.details() };
-    let title = if app.setup.is_some() { " Repository ".to_string() } else { format!(" Repository / {} ", section_name(SECTIONS[app.detail_section])) };
-    frame.render_widget(Paragraph::new(detail).block(block(title, Pane::Repository)).wrap(Wrap { trim: false }).scroll((if app.setup.is_some() { 0 } else { app.detail_scroll }, 0)), panes[1]);
+    let title = if app.action.is_some() { " Actions ".to_string() } else if app.help { " Help ".to_string() } else if app.setup.is_some() { " Repository ".to_string() } else { format!(" Repository / {} ", section_name(SECTIONS[app.detail_section])) };
+    let scroll = if let Some(action) = &app.action { action.scroll(panes[1].height) } else if app.setup.is_some() { 0 } else { app.detail_scroll };
+    frame.render_widget(Paragraph::new(detail).block(block(title, Pane::Repository)).wrap(Wrap { trim: false }).scroll((scroll, 0)), panes[1]);
 
     if show_help {
-        let help = if app.setup.is_some() { " Enter: next/save  Esc: cancel" } else if app.searching { " Type to filter  Enter: accept  Esc: clear" } else if area.width < 38 { "Tab switch  ←/→ section  r refresh" } else { " Tab: pane  Up/Down: select/scroll  Left/Right: section  /: search  a: add root  r: refresh  q: quit" };
+        let help = if app.setup.is_some() { " Enter: next/save  Esc: cancel" } else if app.action.is_some() { " Actions: follow prompts; Esc cancels" } else if app.help { " ?: close help" } else if app.searching { " Type to filter  Enter: accept  Esc: clear" } else if area.width < 38 { "?: help  x: actions  q: quit" } else { " ?: help  Tab: pane  Up/Down: select/scroll  Left/Right: section  /: search  x: actions  a: add root  r: refresh  q: quit" };
         frame.render_widget(Paragraph::new(help), sections[2]);
     }
 }
@@ -434,7 +458,7 @@ mod tests {
     use ratatui::{backend::TestBackend, Terminal};
 
     fn empty_app() -> App {
-        App { focused: Pane::Fleets, roots: Vec::new(), monitor: None, snapshot: None, setup: None, message: None, load_failed: false, selected: 0, detail_scroll: 0, detail_section: 0, detail_target: None, detail_state: None, search: String::new(), searching: false }
+        App { focused: Pane::Fleets, roots: Vec::new(), monitor: None, snapshot: None, setup: None, message: None, load_failed: false, selected: 0, detail_scroll: 0, detail_section: 0, detail_target: None, detail_state: None, search: String::new(), searching: false, action: None, help: false }
     }
     fn key(code: KeyCode) -> KeyEvent { KeyEvent::new(code, KeyModifiers::NONE) }
     fn type_text(app: &mut App, text: &str) { for c in text.chars() { app.handle(key(KeyCode::Char(c))); } }

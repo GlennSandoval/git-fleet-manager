@@ -60,6 +60,23 @@ comma-separated excluded directory names. Press `a` to add another root,
 state updates through `fleet-watch`; stale observations and errors are shown.
 In the repository pane, Left and Right change detail sections and Up and Down
 scroll. Details load separately for the selected repository; `r` reloads them.
+Press `?` for keyboard help and `x` for actions on the selected repository.
+Actions include fast-forward pull, safe branch deletion, clean preview, file or
+selected hunk and line staging, commits, checkout, stash push and apply, and
+non-force push. Mutations show the target and require confirmation. Clean
+preview does not delete files. Stash pop and drop are not supported.
+
+Install Rust and Git, then run `cargo install --path apps/lazyfleet` from the
+workspace root, or use `cargo run -p lazyfleet`. Lazyfleet is inspired by
+[Lazygit](https://github.com/jesseduffield/lazygit), but focuses on fleets and
+does not offer feature parity.
+
+Before deleting branches, add a top-level `protected_branches` array to the
+configuration, for example `protected_branches = ["main", "release"]`.
+List every branch that must be protected; none are inferred. An explicitly
+empty array permits deletion of any branch that passes Git's safety checks.
+Git hooks and credential helpers can have side effects, and failed operations
+can leave partial changes. Check the result before retrying.
 Configuration is stored
 in `$XDG_CONFIG_HOME/lazyfleet/config.toml`, or
 `~/.config/lazyfleet/config.toml` when `XDG_CONFIG_HOME` is unset. Root paths
