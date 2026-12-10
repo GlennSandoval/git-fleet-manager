@@ -12,6 +12,20 @@ fn discovers_repositories_and_respects_depth() {
     assert!(found.errors.is_empty());
     assert_eq!(found.repositories, vec![fs::canonicalize(root.join("group/repo")).unwrap()]);
     assert!(fleet_core::discover(root.join("missing"), 2).is_err());
+    let options = fleet_core::DiscoveryOptions {
+        max_depth: 2,
+        exclude_dirs: vec!["group".into()],
+    };
+    assert!(fleet_core::discover_with_options(&root, &options).unwrap().repositories.is_empty());
+    assert!(fleet_core::scan_with_options(&root, &options).unwrap().repositories.is_empty());
+    let options = fleet_core::DiscoveryOptions {
+        max_depth: 0,
+        exclude_dirs: vec!["repo".into()],
+    };
+    assert_eq!(
+        fleet_core::discover_with_options(root.join("group/repo"), &options).unwrap().repositories,
+        vec![fs::canonicalize(root.join("group/repo")).unwrap()]
+    );
     fs::create_dir_all(root.join("broken/.git")).unwrap();
     let fleet = fleet_core::scan(&root, 2).unwrap();
     assert_eq!(fleet.repositories.len(), 1);

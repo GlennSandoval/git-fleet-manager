@@ -6,6 +6,7 @@ pub use status::{Status, status};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::ffi::OsString;
 
 /// The outcome of discovering repositories beneath a root directory.
 ///
@@ -24,6 +25,15 @@ pub struct DiscoveryError {
     pub error: io::Error,
 }
 
+/// Controls recursive repository discovery.
+#[derive(Debug, Clone, Default)]
+pub struct DiscoveryOptions {
+    /// Maximum directory depth below the root; zero checks only the root.
+    pub max_depth: usize,
+    /// Directory names to skip at any depth, in addition to hidden names.
+    pub exclude_dirs: Vec<OsString>,
+}
+
 /// Discover working trees beneath `root`, without following directory symlinks.
 ///
 /// The root is depth zero. Once a repository is found, its children are not
@@ -31,12 +41,24 @@ pub struct DiscoveryError {
 /// in the result so callers can distinguish incomplete discovery from success.
 /// Hidden directories are skipped, as in the proof of concept.
 pub fn discover(root: impl AsRef<Path>, max_depth: usize) -> io::Result<Discovery> {
+    discover_with_options(root, &DiscoveryOptions {
+        max_depth,
+        ..DiscoveryOptions::default()
+    })
+}
+
+/// Discover repositories with additional directory exclusions.
+///
+/// Exclusions match complete directory names at any depth, not paths or globs.
+/// The root itself is always checked, even if its name is excluded.
+pub fn discover_with_options(root: impl AsRef<Path>, options: &DiscoveryOptions) -> io::Result<Discovery> {
     let root = fs::canonicalize(root)?;
     if !fs::metadata(&root)?.is_dir() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "root is not a directory"));
     }
     let mut result = Discovery { repositories: Vec::new(), errors: Vec::new() };
-    walk(&root, 0, max_depth, &mut result);
+    walk(&root, 0, options, &mut result);
+    result.repositories.sort();
     Ok(result)
 }
 
@@ -58,7 +80,12 @@ pub struct Fleet {
 ///
 /// Per-path failures are reported alongside successful results.
 pub fn scan(root: impl AsRef<Path>, max_depth: usize) -> io::Result<Fleet> {
-    let discovery = discover(root, max_depth)?;
+    scan_with_options(root, &DiscoveryOptions { max_depth, ..DiscoveryOptions::default() })
+}
+
+/// Scan a fleet using the given discovery options.
+pub fn scan_with_options(root: impl AsRef<Path>, options: &DiscoveryOptions) -> io::Result<Fleet> {
+    let discovery = discover_with_options(root, options)?;
     let mut fleet = Fleet { repositories: Vec::new(), errors: discovery.errors };
     for path in discovery.repositories {
         match status(&path) {
@@ -69,7 +96,7 @@ pub fn scan(root: impl AsRef<Path>, max_depth: usize) -> io::Result<Fleet> {
     Ok(fleet)
 }
 
-fn walk(path: &Path, depth: usize, max_depth: usize, result: &mut Discovery) {
+fn walk(path: &Path, depth: usize, options: &DiscoveryOptions, result: &mut Discovery) {
     match fs::metadata(path.join(".git")) {
         Ok(marker) if marker.is_dir() || marker.is_file() => {
             result.repositories.push(path.to_owned());
@@ -81,7 +108,7 @@ fn walk(path: &Path, depth: usize, max_depth: usize, result: &mut Discovery) {
         }
         _ => {}
     }
-    if depth == max_depth { return; }
+    if depth == options.max_depth { return; }
     let entries = match fs::read_dir(path) {
         Ok(entries) => entries,
         Err(error) => { result.errors.push(DiscoveryError { path: path.to_owned(), error }); return; }
@@ -91,13 +118,13 @@ fn walk(path: &Path, depth: usize, max_depth: usize, result: &mut Discovery) {
             Ok(entry) => entry,
             Err(error) => { result.errors.push(DiscoveryError { path: path.to_owned(), error }); continue; }
         };
-        if entry.file_name().to_string_lossy().starts_with('.') { continue; }
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with('.') || options.exclude_dirs.contains(&name) { continue; }
         let child = entry.path();
         match entry.file_type() {
-            Ok(kind) if kind.is_dir() => walk(&child, depth + 1, max_depth, result),
+            Ok(kind) if kind.is_dir() => walk(&child, depth + 1, options, result),
             Ok(_) => {},
             Err(error) => result.errors.push(DiscoveryError { path: child, error }),
         }
     }
-    result.repositories.sort();
 }
