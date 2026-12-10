@@ -53,9 +53,14 @@ cannot lock out concurrent writers; unsupported partial diffs require whole
 file operations. Stash application uses an immutable object ID; pop and drop
 are not offered because concurrent reflog changes can change their target.
 Git failures can leave partial effects, including conflicts or remote updates.
-`lazyfleet` provides a keyboard-driven terminal shell. Run it with
-`cargo run -p lazyfleet`; Tab switches panes and q exits. Fleet discovery and
-repository details are not yet connected.
+Run `cargo run -p lazyfleet` to configure discovery roots and browse results.
+On first run, enter a stable root ID, directory, maximum depth and
+comma-separated excluded directory names. Press `a` to add another root,
+`r` to refresh, Tab to switch panes and `q` to quit. Configuration is stored
+in `$XDG_CONFIG_HOME/lazyfleet/config.toml`, or
+`~/.config/lazyfleet/config.toml` when `XDG_CONFIG_HOME` is unset. Root paths
+and exclusions in the configuration must be UTF-8; discovered repository
+identities retain native paths. Discovery errors indicate incomplete results.
 `apps/fleet-cli` does not yet provide fleet management commands. The earlier
 `git-monitor/git-fleet-manager` proof of concept explores additional
 capabilities, but its features and interfaces should not be assumed to exist
