@@ -19,6 +19,8 @@ local branches, commit history, stashes, remotes, upstream divergence, and
 tracked paths.
 Fleet scans also collect per-repository commit activity, branches, remotes,
 stash counts and upstream information, retaining individual query failures.
+`scan_roots` validates multiple configured roots and identifies each discovered
+repository by its root ID and native root-relative path.
 `apps/fleet-cli` does not yet provide fleet management commands. The earlier
 `git-monitor/git-fleet-manager` proof of concept explores additional
 capabilities, but its features and interfaces should not be assumed to exist
@@ -26,8 +28,8 @@ in this workspace.
 
 ## Planned fleet scan contract
 
-This section specifies the target contract for future fleet APIs. The current
-single-root `fleet-core` API does not yet implement all of it. CLI, terminal
+This section specifies the target contract for fleet APIs. `fleet-core` does
+not yet implement all of it. CLI, terminal
 UI, dashboard and service consumers should be able to use the same scan
 results without depending on presentation or storage.
 
