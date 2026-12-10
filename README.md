@@ -34,6 +34,9 @@ at that commit, independently of subsequent ref or working-tree changes.
 `query_activity` filters non-merge commits reachable from all refs by exact
 author email and committer time. It reports errors instead of presenting
 shallow or otherwise incomplete history as complete.
+`fleet-watch` provides live fleet monitoring separately from the read-only
+core, with filesystem notifications and periodic reconciliation. Retained
+summaries are marked stale when refresh or discovery fails.
 `apps/fleet-cli` does not yet provide fleet management commands. The earlier
 `git-monitor/git-fleet-manager` proof of concept explores additional
 capabilities, but its features and interfaces should not be assumed to exist

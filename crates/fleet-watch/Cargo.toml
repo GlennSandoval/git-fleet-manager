@@ -1,0 +1,9 @@
+[package]
+name = "fleet-watch"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+fleet-core.workspace = true
+notify = "8"
