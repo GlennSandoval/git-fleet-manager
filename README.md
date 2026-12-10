@@ -37,6 +37,9 @@ shallow or otherwise incomplete history as complete.
 `fleet-watch` provides live fleet monitoring separately from the read-only
 core, with filesystem notifications and periodic reconciliation. Retained
 summaries are marked stale when refresh or discovery fails.
+`fleet-metadata` stores user metadata separately from core and reconciles
+repository presence against discovery scope. Incomplete or incomparable
+discovery leaves absence unknown rather than marking repositories missing.
 `apps/fleet-cli` does not yet provide fleet management commands. The earlier
 `git-monitor/git-fleet-manager` proof of concept explores additional
 capabilities, but its features and interfaces should not be assumed to exist

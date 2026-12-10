@@ -1,0 +1,9 @@
+[package]
+name = "fleet-metadata"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+fleet-core.workspace = true
+rusqlite = { version = "0.32", features = ["bundled"] }
