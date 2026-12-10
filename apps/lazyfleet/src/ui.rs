@@ -1,7 +1,8 @@
-use std::path::PathBuf;
+use std::{num::NonZeroUsize, path::PathBuf, time::Duration};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use fleet_core::{DiscoveryOptions, MultiRootFleet, RootConfig};
+use fleet_core::{DiscoveryOptions, Head, RepositoryId, RootConfig};
+use fleet_watch::{Monitor, MonitorSnapshot};
 use ratatui::{
     layout::{Constraint, Direction, Layout},
     style::{Color, Modifier, Style},
@@ -30,6 +31,18 @@ struct Setup {
     error: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum EntryId {
+    Repository(RepositoryId),
+    Error(String),
+    Watcher,
+}
+
+struct Entry {
+    id: EntryId,
+    label: String,
+}
+
 impl Default for Setup {
     fn default() -> Self {
         Self { field: Field::Id, input: String::new(), id: String::new(), path: PathBuf::new(), depth: 0, error: None }
@@ -39,19 +52,23 @@ impl Default for Setup {
 pub struct App {
     focused: Pane,
     roots: Vec<RootConfig>,
-    fleet: Option<MultiRootFleet>,
+    monitor: Option<Monitor>,
+    snapshot: Option<MonitorSnapshot>,
     setup: Option<Setup>,
     message: Option<String>,
     load_failed: bool,
     selected: usize,
     detail_scroll: u16,
+    search: String,
+    searching: bool,
 }
 
 impl Default for App {
     fn default() -> Self {
         let mut app = Self {
-            focused: Pane::Fleets, roots: Vec::new(), fleet: None, setup: None,
+            focused: Pane::Fleets, roots: Vec::new(), monitor: None, snapshot: None, setup: None,
             message: None, load_failed: false, selected: 0, detail_scroll: 0,
+            search: String::new(), searching: false,
         };
         app.load();
         app
@@ -68,7 +85,7 @@ impl App {
                     self.setup = Some(Setup::default());
                     self.message = None;
                 } else {
-                    self.refresh();
+                    self.start_monitor();
                 }
             }
             Err(error) => {
@@ -78,21 +95,62 @@ impl App {
         }
     }
 
-    fn refresh(&mut self) {
-        self.selected = 0;
+    fn start_monitor(&mut self) {
+        let selected = self.entries().get(self.selected).map(|entry| entry.id.clone());
+        self.monitor = None;
+        self.snapshot = None;
         self.detail_scroll = 0;
-        self.fleet = None;
         if self.roots.is_empty() {
             self.message = Some("No roots configured. Press a to add one.".into());
             return;
         }
-        match config::scan(&self.roots) {
-            Ok(fleet) => {
+        let workers = std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
+        match Monitor::start(self.roots.clone(), workers, Duration::from_secs(30)) {
+            Ok(monitor) => {
                 self.message = None;
-                self.fleet = Some(fleet);
+                self.snapshot = Some(monitor.snapshot());
+                self.monitor = Some(monitor);
+                self.reselect(selected);
             }
-            Err(error) => self.message = Some(format!("Scan failed; results unavailable: {error}")),
+            Err(error) => self.message = Some(format!("Scan failed; results unavailable: {error}. Press r to retry.")),
         }
+    }
+
+    fn refresh(&mut self) {
+        if let Some(monitor) = &self.monitor {
+            monitor.refresh();
+        } else {
+            self.start_monitor();
+        }
+    }
+
+    /// Copy the latest background observation without performing a scan.
+    pub fn tick(&mut self) {
+        if let Some(monitor) = &self.monitor {
+            self.apply_snapshot(monitor.snapshot());
+        }
+    }
+
+    fn apply_snapshot(&mut self, snapshot: MonitorSnapshot) {
+        let selected = self.entries().get(self.selected).map(|entry| entry.id.clone());
+        self.snapshot = Some(snapshot);
+        self.reselect(selected);
+    }
+
+    fn reselect(&mut self, previous: Option<EntryId>) {
+        let entries = self.entries();
+        let next = previous.as_ref().and_then(|id| entries.iter().position(|entry| &entry.id == id))
+            .unwrap_or_else(|| self.selected.min(entries.len().saturating_sub(1)));
+        if entries.get(next).map(|entry| &entry.id) != previous.as_ref() {
+            self.detail_scroll = 0;
+        }
+        self.selected = next;
+    }
+
+    fn change_search(&mut self, change: impl FnOnce(&mut String)) {
+        let selected = self.entries().get(self.selected).map(|entry| entry.id.clone());
+        change(&mut self.search);
+        self.reselect(selected);
     }
 
     fn submit_setup(&mut self) {
@@ -125,7 +183,7 @@ impl App {
                 let mut roots = self.roots.clone();
                 roots.push(root);
                 match config::save(&roots) {
-                    Ok(()) => { self.roots = roots; self.setup = None; self.refresh(); }
+                    Ok(()) => { self.roots = roots; self.setup = None; self.start_monitor(); }
                     Err(error) => setup.error = Some(format!("Could not save configuration: {error}")),
                 }
             }
@@ -145,14 +203,25 @@ impl App {
             }
             return false;
         }
+        if self.searching {
+            match key.code {
+                KeyCode::Enter => self.searching = false,
+                KeyCode::Esc => { self.searching = false; self.change_search(String::clear); }
+                KeyCode::Backspace => self.change_search(|search| { search.pop(); }),
+                KeyCode::Char(c) if !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => self.change_search(|search| search.push(c)),
+                _ => {}
+            }
+            return false;
+        }
         match key.code {
             KeyCode::Char('q') => return true,
             KeyCode::Tab | KeyCode::BackTab => self.focused = match self.focused { Pane::Fleets => Pane::Repository, Pane::Repository => Pane::Fleets },
             KeyCode::Char('a') if !self.load_failed => self.setup = Some(Setup::default()),
             KeyCode::Char('r') if self.load_failed => self.load(),
             KeyCode::Char('r') => self.refresh(),
+            KeyCode::Char('/') if self.focused == Pane::Fleets => self.searching = true,
             KeyCode::Down if self.focused == Pane::Fleets => {
-                let count = self.fleet.as_ref().map_or(0, |f| f.repositories.len() + f.errors.len());
+                let count = self.entries().len();
                 if self.selected + 1 < count { self.selected += 1; self.detail_scroll = 0; }
             }
             KeyCode::Up if self.focused == Pane::Fleets => { self.selected = self.selected.saturating_sub(1); self.detail_scroll = 0; }
@@ -163,32 +232,67 @@ impl App {
         false
     }
 
-    fn entries(&self) -> Vec<String> {
-        let Some(fleet) = &self.fleet else { return Vec::new() };
-        let mut entries: Vec<_> = fleet.repositories.iter().map(|repo| {
-            let path = if repo.id.relative_path.as_os_str().is_empty() { ".".into() } else { format!("{:?}", repo.id.relative_path) };
-            format!("{} / {}", repo.id.root_id, path)
+    fn entries(&self) -> Vec<Entry> {
+        let Some(snapshot) = &self.snapshot else { return Vec::new() };
+        let mut entries: Vec<_> = snapshot.repositories.iter().map(|repo| {
+            let path = if repo.id.relative_path.as_os_str().is_empty() { ".".into() } else { repo.id.relative_path.display().to_string() };
+            let status = match &repo.summary.status {
+                Ok(status) if status.is_clean() => "clean",
+                Ok(_) => "dirty",
+                Err(_) => "status unavailable",
+            };
+            let branch = match &repo.summary.head {
+                Ok(Head::Branch(branch)) => branch.as_str(),
+                Ok(Head::Detached(commit)) => commit.as_str(),
+                Err(_) => "HEAD unavailable",
+            };
+            Entry {
+                id: EntryId::Repository(repo.id.clone()),
+                label: format!("{} / {}  [{}; {}{}]", repo.id.root_id, path, status, branch, if repo.stale { "; stale" } else { "" }),
+            }
         }).collect();
-        entries.extend(fleet.errors.iter().map(|error| format!("{} / {:?}: discovery error", error.root_id, error.error.path)));
+        entries.extend(snapshot.errors.iter().map(|error| Entry {
+            id: EntryId::Error(error.clone()), label: format!("Discovery error: {error}"),
+        }));
+        if let Some(error) = &snapshot.watcher_error {
+            entries.push(Entry { id: EntryId::Watcher, label: format!("Watcher error: {error}") });
+        }
+        if !self.search.is_empty() {
+            let search = self.search.to_lowercase();
+            entries.retain(|entry| entry.label.to_lowercase().contains(&search));
+        }
         entries
     }
 
     fn details(&self) -> String {
-        let Some(fleet) = &self.fleet else { return "Results unavailable.".into() };
-        if let Some(repo) = fleet.repositories.get(self.selected) {
-            let r = &repo.repository;
-            let status = match &r.status { Ok(s) if s.is_clean() => "clean".to_string(), Ok(s) => format!("dirty ({} staged, {} unstaged, {} untracked)", s.staged.len(), s.unstaged.len(), s.untracked.len()), Err(e) => format!("unavailable: {e}") };
-            let mut text = format!("{} / {:?}\nStatus: {}\n", repo.id.root_id, if repo.id.relative_path.as_os_str().is_empty() { std::path::Path::new(".") } else { &repo.id.relative_path }, status);
-            match &r.head { Ok(head) => text.push_str(&format!("HEAD: {head:?}\n")), Err(e) => text.push_str(&format!("HEAD unavailable: {e}\n")) }
-            for (name, error) in [
-                ("latest commit", r.latest_commit.as_ref().err()), ("activity", r.activity.as_ref().err()),
-                ("branches", r.branches.as_ref().err()), ("remotes", r.remotes.as_ref().err()),
-                ("stash", r.stash_count.as_ref().err()), ("upstream", r.upstream.as_ref().err()),
-            ] { if let Some(error) = error { text.push_str(&format!("{name} unavailable: {error}\n")); } }
-            text
-        } else if let Some(error) = fleet.errors.get(self.selected.saturating_sub(fleet.repositories.len())) {
-            format!("Discovery incomplete\nRoot: {}\nPath: {:?}\nError: {}", error.root_id, error.error.path, error.error.error)
-        } else if fleet.errors.is_empty() { "No repositories discovered.".into() } else { "Discovery incomplete.".into() }
+        let Some(snapshot) = &self.snapshot else { return "Results unavailable.".into() };
+        let entries = self.entries();
+        match entries.get(self.selected).map(|entry| &entry.id) {
+            Some(EntryId::Repository(id)) => {
+                let repo = snapshot.repositories.iter().find(|repo| &repo.id == id).unwrap();
+                let r = &repo.summary;
+                let status = match &r.status { Ok(s) if s.is_clean() => "clean".to_string(), Ok(s) => format!("dirty ({} staged, {} unstaged, {} untracked)", s.staged.len(), s.unstaged.len(), s.untracked.len()), Err(e) => format!("unavailable: {e}") };
+                let path = if id.relative_path.as_os_str().is_empty() { std::path::Path::new(".") } else { &id.relative_path };
+                let mut text = format!("{} / {}\nPath: {}\nStatus: {}\n", id.root_id, path.display(), repo.path.display(), status);
+                match &r.head {
+                    Ok(Head::Branch(branch)) => text.push_str(&format!("Branch: {branch}\n")),
+                    Ok(Head::Detached(commit)) => text.push_str(&format!("HEAD: detached at {commit}\n")),
+                    Err(e) => text.push_str(&format!("HEAD unavailable: {e}\n")),
+                }
+                if repo.stale { text.push_str("Observation: stale\n"); }
+                if let Some(error) = &repo.error { text.push_str(&format!("Observation error: {error}\n")); }
+                for (name, error) in [
+                    ("latest commit", r.latest_commit.as_ref().err()), ("activity", r.activity.as_ref().err()),
+                    ("branches", r.branches.as_ref().err()), ("remotes", r.remotes.as_ref().err()),
+                    ("stash", r.stash_count.as_ref().err()), ("upstream", r.upstream.as_ref().err()),
+                ] { if let Some(error) = error { text.push_str(&format!("{name} unavailable: {error}\n")); } }
+                text
+            }
+            Some(EntryId::Error(error)) => format!("Discovery incomplete\nError: {error}"),
+            Some(EntryId::Watcher) => format!("Watcher unavailable\n{}", snapshot.watcher_error.as_deref().unwrap_or("")),
+            None if !self.search.is_empty() => "No matching entries.".into(),
+            None => "No repositories discovered.".into(),
+        }
     }
 }
 
@@ -210,13 +314,14 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
     } else { Style::default().fg(Color::DarkGray) });
     let entries = app.entries();
     let list = if let Some(message) = &app.message { message.clone() } else if entries.is_empty() {
-        "No repositories discovered.".into()
+        if app.search.is_empty() { "No repositories discovered.".into() } else { "No matching entries.".into() }
     } else {
-        entries.iter().enumerate().map(|(i, entry)| format!("{} {}", if i == app.selected { ">" } else { " " }, entry)).collect::<Vec<_>>().join("\n")
+        entries.iter().enumerate().map(|(i, entry)| format!("{} {}", if i == app.selected { ">" } else { " " }, entry.label)).collect::<Vec<_>>().join("\n")
     };
     let visible = panes[0].height.saturating_sub(2) as usize;
     let scroll = app.selected.saturating_add(1).saturating_sub(visible).min(u16::MAX as usize) as u16;
-    frame.render_widget(Paragraph::new(list).block(block(" Fleets ", Pane::Fleets)).scroll((scroll, 0)), panes[0]);
+    let title = if app.searching { format!(" Search: {}_ ", app.search) } else if !app.search.is_empty() { format!(" Search: {} ", app.search) } else { " Fleets ".into() };
+    frame.render_widget(Paragraph::new(list).block(block(title, Pane::Fleets)).scroll((scroll, 0)), panes[0]);
     let detail = if let Some(setup) = &app.setup {
         let prompt = match setup.field {
             Field::Id => "Root ID (unique):",
@@ -226,9 +331,9 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
         };
         format!("Add root\n{prompt}\n{}\n{}\nEnter: next/save  Esc: cancel", setup.input, setup.error.as_deref().unwrap_or(""))
     } else { app.details() };
-    frame.render_widget(Paragraph::new(detail).block(block(" Repository ", Pane::Repository)).wrap(Wrap { trim: false }).scroll((if app.setup.is_some() { 0 } else { app.detail_scroll }, 0)), panes[1]);
+    frame.render_widget(Paragraph::new(detail).block(block(" Repository ".to_string(), Pane::Repository)).wrap(Wrap { trim: false }).scroll((if app.setup.is_some() { 0 } else { app.detail_scroll }, 0)), panes[1]);
     if show_help {
-        let help = if app.setup.is_some() { " Enter: next/save  Esc: cancel" } else if area.width < 38 { "Tab switch  a add  r refresh  q quit" } else { " Tab: switch pane  Up/Down: select/scroll  a: add root  r: refresh  q: quit" };
+        let help = if app.setup.is_some() { " Enter: next/save  Esc: cancel" } else if app.searching { " Type to filter  Enter: accept  Esc: clear" } else if area.width < 38 { "/ search  Tab switch  r refresh  q quit" } else { " Tab: switch pane  Up/Down: select/scroll  /: search  a: add root  r: refresh  q: quit" };
         frame.render_widget(Paragraph::new(help), sections[2]);
     }
 }
@@ -240,7 +345,7 @@ mod tests {
     use ratatui::{backend::TestBackend, Terminal};
 
     fn empty_app() -> App {
-        App { focused: Pane::Fleets, roots: Vec::new(), fleet: None, setup: None, message: None, load_failed: false, selected: 0, detail_scroll: 0 }
+        App { focused: Pane::Fleets, roots: Vec::new(), monitor: None, snapshot: None, setup: None, message: None, load_failed: false, selected: 0, detail_scroll: 0, search: String::new(), searching: false }
     }
     fn key(code: KeyCode) -> KeyEvent { KeyEvent::new(code, KeyModifiers::NONE) }
     fn type_text(app: &mut App, text: &str) { for c in text.chars() { app.handle(key(KeyCode::Char(c))); } }
@@ -269,39 +374,82 @@ mod tests {
         app.handle(key(KeyCode::Esc));
         assert!(app.setup.is_none());
     }
-    #[test]
-    fn duplicate_names_keep_root_identity_and_failed_status_is_unavailable() {
+    fn repository(root: &str, name: &str, branch: &str) -> fleet_watch::MonitoredRepository {
         fn failed() -> std::io::Error { std::io::Error::other("query failed") }
-        fn repository(root: &str) -> fleet_core::IdentifiedRepository {
-            fleet_core::IdentifiedRepository {
-                id: fleet_core::RepositoryId { root_id: root.into(), relative_path: "project".into() },
-                repository: fleet_core::Repository {
-                    path: "/unused".into(), head: Err(failed()), status: Err(failed()),
-                    latest_commit: Err(failed()), activity: Err(failed()), branches: Err(failed()),
-                    remotes: Err(failed()), stash_count: Err(failed()), upstream: Err(failed()),
-                },
-            }
+        fleet_watch::MonitoredRepository {
+            id: RepositoryId { root_id: root.into(), relative_path: name.into() },
+            path: format!("/{root}/{name}").into(),
+            summary: std::sync::Arc::new(fleet_core::Repository {
+                path: format!("/{root}/{name}").into(), head: Ok(Head::Branch(branch.into())),
+                status: Err(failed()), latest_commit: Err(failed()), activity: Err(failed()),
+                branches: Err(failed()), remotes: Err(failed()), stash_count: Err(failed()), upstream: Err(failed()),
+            }),
+            observed_at: std::time::SystemTime::UNIX_EPOCH, stale: false, error: None,
         }
-        let mut app = empty_app();
-        app.fleet = Some(MultiRootFleet { roots: vec![], repositories: vec![repository("one"), repository("two")], errors: vec![] });
-        let text = screen(&app, 100, 12);
-        assert!(text.contains("one /"));
-        assert!(text.contains("two /"));
-        assert!(text.contains("Status: unavailable: query failed"));
-        assert!(!text.contains("Status: clean"));
-        app.handle(key(KeyCode::Down));
-        assert!(app.details().starts_with("two /"));
     }
+
+    fn snapshot(repositories: Vec<fleet_watch::MonitoredRepository>) -> MonitorSnapshot {
+        MonitorSnapshot { repositories, ..MonitorSnapshot::default() }
+    }
+
     #[test]
-    fn discovery_errors_are_selectable_and_mark_results_incomplete() {
+    fn selection_follows_identity_across_snapshots_and_disappearance() {
         let mut app = empty_app();
-        app.fleet = Some(MultiRootFleet { roots: vec![], repositories: vec![], errors: vec![fleet_core::RootDiscoveryError {
-            root_id: "work".into(), error: fleet_core::DiscoveryError { path: "/tmp/work/private".into(), error: std::io::Error::other("permission denied") },
-        }] });
-        let text = screen(&app, 100, 12);
-        assert!(text.contains("work /"));
-        assert!(text.contains("Discovery incomplete"));
-        assert!(text.contains("permission denied"));
+        app.apply_snapshot(snapshot(vec![repository("one", "project", "first"), repository("two", "project", "second")]));
+        assert!(app.details().contains("Branch: first"));
+        assert!(app.details().contains("Status: unavailable: query failed"));
+        app.handle(key(KeyCode::Down));
+        assert!(app.details().starts_with("two / project"));
+        assert!(app.details().contains("Branch: second"));
+        app.detail_scroll = 2;
+        app.apply_snapshot(snapshot(vec![repository("two", "project", "new"), repository("one", "project", "first")]));
+        assert!(app.details().starts_with("two / project"));
+        assert!(app.details().contains("Branch: new"));
+        assert_eq!(app.detail_scroll, 2);
+        app.apply_snapshot(snapshot(vec![repository("one", "project", "first")]));
+        assert!(app.details().starts_with("one / project"));
+        assert_eq!(app.detail_scroll, 0);
+        app.apply_snapshot(snapshot(vec![]));
+        assert_eq!(app.details(), "No repositories discovered.");
+        assert_eq!(app.selected, 0);
+    }
+
+    #[test]
+    fn search_filters_and_selects_matching_repository() {
+        let mut app = empty_app();
+        app.apply_snapshot(snapshot(vec![repository("work", "alpha", "main"), repository("home", "beta", "other")]));
+        app.handle(key(KeyCode::Char('/')));
+        type_text(&mut app, "BETA");
+        assert_eq!(app.entries().len(), 1);
+        assert!(app.details().starts_with("home / beta"));
+        app.handle(key(KeyCode::Enter));
+        app.handle(key(KeyCode::Char('/')));
+        app.handle(key(KeyCode::Esc));
+        assert!(app.search.is_empty());
+        assert!(app.details().starts_with("home / beta"));
+        app.handle(key(KeyCode::Char('/')));
+        type_text(&mut app, "not found");
+        assert_eq!(app.details(), "No matching entries.");
+    }
+
+    #[test]
+    fn stale_and_monitor_errors_are_visible_and_selectable() {
+        let mut app = empty_app();
+        let mut repo = repository("work", "project", "main");
+        repo.stale = true;
+        repo.error = Some("query failed".into());
+        let mut state = snapshot(vec![repo]);
+        state.errors.push("work: /private: permission denied".into());
+        state.watcher_error = Some("watch unavailable".into());
+        app.apply_snapshot(state);
+        assert!(app.entries()[0].label.contains("stale"));
+        assert!(app.details().contains("Observation: stale"));
+        assert!(app.details().contains("Observation error: query failed"));
+        app.handle(key(KeyCode::Down));
+        assert!(app.details().contains("Discovery incomplete"));
+        assert!(app.details().contains("permission denied"));
+        app.handle(key(KeyCode::Down));
+        assert!(app.details().contains("watch unavailable"));
     }
     #[test]
     fn navigation_and_release_events() {

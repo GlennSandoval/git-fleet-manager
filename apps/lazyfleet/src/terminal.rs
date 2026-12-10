@@ -103,10 +103,13 @@ pub fn run() -> io::Result<()> {
         let mut app = ui::App::default();
 
         loop {
+            app.tick();
             terminal.draw(|frame| ui::draw(frame, &app))?;
-            if let Event::Key(key) = event::read()? {
-                if key.kind != KeyEventKind::Release && app.handle(key) {
-                    break;
+            if event::poll(std::time::Duration::from_millis(250))? {
+                if let Event::Key(key) = event::read()? {
+                    if key.kind != KeyEventKind::Release && app.handle(key) {
+                        break;
+                    }
                 }
             }
         }

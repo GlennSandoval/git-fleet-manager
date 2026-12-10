@@ -6,6 +6,7 @@ rust-version.workspace = true
 
 [dependencies]
 fleet-core.workspace = true
+fleet-watch = { path = "../../crates/fleet-watch" }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 crossterm = "0.28"

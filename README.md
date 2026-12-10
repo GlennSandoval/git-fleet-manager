@@ -56,7 +56,9 @@ Git failures can leave partial effects, including conflicts or remote updates.
 Run `cargo run -p lazyfleet` to configure discovery roots and browse results.
 On first run, enter a stable root ID, directory, maximum depth and
 comma-separated excluded directory names. Press `a` to add another root,
-`r` to refresh, Tab to switch panes and `q` to quit. Configuration is stored
+`r` to refresh, `/` to search, Tab to switch panes and `q` to quit. Fleet
+state updates through `fleet-watch`; stale observations and errors are shown.
+Configuration is stored
 in `$XDG_CONFIG_HOME/lazyfleet/config.toml`, or
 `~/.config/lazyfleet/config.toml` when `XDG_CONFIG_HOME` is unset. Root paths
 and exclusions in the configuration must be UTF-8; discovered repository

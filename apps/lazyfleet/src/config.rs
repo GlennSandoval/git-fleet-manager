@@ -2,11 +2,14 @@ use std::env;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
+#[cfg(test)]
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use fleet_core::{DiscoveryOptions, MultiRootFleet, RootConfig};
+use fleet_core::{DiscoveryOptions, RootConfig};
+#[cfg(test)]
+use fleet_core::MultiRootFleet;
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize, Serialize)]
@@ -129,6 +132,7 @@ fn save_to(path: &Path, roots: &[RootConfig]) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
 pub fn scan(roots: &[RootConfig]) -> Result<MultiRootFleet, String> {
     let workers = std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
     fleet_core::scan_roots(roots, workers).map_err(|error| format!("cannot scan roots: {error}"))
