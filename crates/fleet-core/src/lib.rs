@@ -2,7 +2,7 @@
 
 mod git;
 mod diff;
-pub use diff::{diff, DiffKind};
+pub use diff::{diff, diff_path, DiffKind};
 mod remotes;
 pub use remotes::{remotes, Remote};
 mod stash;

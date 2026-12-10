@@ -22,6 +22,14 @@ fn separates_staged_and_unstaged_changes() {
     assert!(unstaged.contains("+unstaged content"));
     assert!(!unstaged.contains("invisible"));
     assert_eq!(String::from_utf8(diff(&root, DiffKind::Staged).unwrap()).unwrap(), staged);
+    fs::write(root.join("glob*name"), "literal\n").unwrap();
+    fs::write(root.join("globXname"), "other\n").unwrap();
+    git(&root, &["add", "."]);
+    let selected = String::from_utf8(fleet_core::diff_path(root.join("sub"), DiffKind::Staged, "glob*name").unwrap()).unwrap();
+    assert!(selected.contains("+literal"));
+    assert!(!selected.contains("+other"));
+    assert!(fleet_core::diff_path(&root, DiffKind::Staged, "../file").is_err());
+    assert!(fleet_core::diff_path(&root, DiffKind::Staged, "").is_err());
     assert!(diff(root.join("missing"), DiffKind::Unstaged).is_err());
     fs::remove_dir_all(root).unwrap();
 }
