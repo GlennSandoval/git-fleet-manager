@@ -1,6 +1,8 @@
 //! Core functionality for working with fleets of local Git repositories.
 
 mod git;
+mod branches;
+pub use branches::{branches, Branch};
 mod commit;
 pub use commit::{head_commit, Commit};
 mod upstream;
