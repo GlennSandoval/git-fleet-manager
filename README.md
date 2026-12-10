@@ -40,6 +40,12 @@ summaries are marked stale when refresh or discovery fails.
 `fleet-metadata` stores user metadata separately from core and reconciles
 repository presence against discovery scope. Incomplete or incomparable
 discovery leaves absence unknown rather than marking repositories missing.
+`fleet-actions` isolates mutating operations from the read-only core. Pulls
+require a clean working tree and configured upstream; branch deletion respects
+the caller's protected-name policy and Git's non-force checks. Applications
+must obtain confirmation before mutations. Actions report each repository's
+outcome independently; preflight checks cannot prevent concurrent changes.
+Clean preview lists untracked, non-ignored files without deleting them.
 `apps/fleet-cli` does not yet provide fleet management commands. The earlier
 `git-monitor/git-fleet-manager` proof of concept explores additional
 capabilities, but its features and interfaces should not be assumed to exist
