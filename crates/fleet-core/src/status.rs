@@ -12,6 +12,15 @@ pub struct Status {
     pub untracked: Vec<PathBuf>,
 }
 
+impl Status {
+    /// Whether the index and working tree have no reported changes.
+    ///
+    /// Untracked files make the status dirty; ignored files do not.
+    pub fn is_clean(&self) -> bool {
+        self.staged.is_empty() && self.unstaged.is_empty() && self.untracked.is_empty()
+    }
+}
+
 /// Query the complete working-tree status without modifying the index.
 ///
 /// Paths are relative to the repository root, even when `path` is a

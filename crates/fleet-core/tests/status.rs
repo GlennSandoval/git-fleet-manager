@@ -16,12 +16,14 @@ fn reports_staged_unstaged_untracked_and_renamed_paths() {
     fs::write(root.join("both"), "initial").unwrap();
     git(&root, &["add", "."]);
     git(&root, &["commit", "-qm", "initial"]);
+    assert!(fleet_core::status(&root).unwrap().is_clean());
     git(&root, &["mv", "old", "new name"]);
     fs::write(root.join("both"), "staged").unwrap();
     git(&root, &["add", "both"]);
     fs::write(root.join("both"), "unstaged").unwrap();
     fs::write(root.join("untracked"), "new").unwrap();
     let status = fleet_core::status(&root).unwrap();
+    assert!(!status.is_clean());
     assert_eq!(status.staged, [Path::new("both"), Path::new("new name")]);
     assert_eq!(status.unstaged, [Path::new("both")]);
     assert_eq!(status.untracked, [Path::new("untracked")]);
