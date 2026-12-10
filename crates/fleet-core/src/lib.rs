@@ -1,6 +1,8 @@
 //! Core functionality for working with fleets of local Git repositories.
 
 mod git;
+mod tags;
+pub use tags::{tags, Tag};
 mod worktree;
 pub use worktree::{worktrees, Worktree};
 mod root;
