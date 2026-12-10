@@ -4,7 +4,7 @@ mod git;
 mod branches;
 pub use branches::{branches, Branch};
 mod commit;
-pub use commit::{head_commit, Commit};
+pub use commit::{head_commit, recent_commits, Commit};
 mod upstream;
 pub use upstream::{upstream, Upstream};
 mod tracked;

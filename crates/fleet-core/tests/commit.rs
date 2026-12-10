@@ -12,6 +12,8 @@ fn reads_head_commit_and_reports_unborn_head() {
     fs::create_dir_all(&root).unwrap();
     git(&root, &["init", "-q"]);
     assert!(fleet_core::head_commit(&root).is_err());
+    assert!(fleet_core::recent_commits(&root, 1).is_err());
+    assert!(fleet_core::recent_commits(&root, 0).unwrap().is_empty());
     git(&root, &["config", "user.name", "Fleet Author"]);
     git(&root, &["config", "user.email", "fleet@example.com"]);
     git(&root, &["commit", "--allow-empty", "-qm", "first subject"]);
@@ -21,8 +23,14 @@ fn reads_head_commit_and_reports_unborn_head() {
     assert_eq!(commit.author_name, "Fleet Author");
     assert_eq!(commit.author_email, "fleet@example.com");
     assert_eq!(commit.subject, "first subject");
+    git(&root, &["commit", "--allow-empty", "-qm", "second subject"]);
+    let recent = fleet_core::recent_commits(&root, 10).unwrap();
+    assert_eq!(recent.len(), 2);
+    assert_eq!(recent[0].subject, "second subject");
+    assert_eq!(recent[1], commit);
+    assert_eq!(fleet_core::recent_commits(&root, 1).unwrap(), vec![recent[0].clone()]);
     git(&root, &["checkout", "--detach", "-q"]);
-    assert_eq!(fleet_core::head_commit(&root).unwrap(), commit);
+    assert_eq!(fleet_core::head_commit(&root).unwrap(), recent[0]);
     assert!(fleet_core::head_commit(root.join("missing")).is_err());
     fs::remove_dir_all(root).unwrap();
 }
