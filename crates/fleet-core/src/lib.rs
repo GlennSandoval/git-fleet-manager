@@ -1,6 +1,8 @@
 //! Core functionality for working with fleets of local Git repositories.
 
 mod git;
+mod diff;
+pub use diff::{diff, DiffKind};
 mod remotes;
 pub use remotes::{remotes, Remote};
 mod stash;
