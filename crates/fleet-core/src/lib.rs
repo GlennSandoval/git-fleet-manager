@@ -1,5 +1,7 @@
 //! Core functionality for working with fleets of local Git repositories.
 
+mod head;
+pub use head::{head, Head};
 mod status;
 pub use status::{Status, status};
 
