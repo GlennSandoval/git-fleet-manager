@@ -25,6 +25,10 @@ Discovery and shallow browsing share depth and exclusion rules, skip directory
 symlinks and filesystem boundaries, and report inaccessible paths. Filesystem
 boundary checks are supported on Unix; other platforms return an unsupported
 error rather than silently crossing a boundary.
+`analyse_branches` reports branch age, policy-defined default and protected
+names, and merge state relative to the first available configured default.
+Missing defaults and inconclusive shallow history produce an unknown state;
+analysis does not recommend or perform deletion.
 `apps/fleet-cli` does not yet provide fleet management commands. The earlier
 `git-monitor/git-fleet-manager` proof of concept explores additional
 capabilities, but its features and interfaces should not be assumed to exist

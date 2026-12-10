@@ -19,6 +19,8 @@ mod stash;
 pub use stash::{stashes, Stash};
 mod branches;
 pub use branches::{branches, Branch};
+mod branch_analysis;
+pub use branch_analysis::{analyse_branches, BranchAnalysis, BranchPolicy, MergeState};
 mod commit;
 pub use commit::{head_commit, recent_commits, Commit};
 mod upstream;
