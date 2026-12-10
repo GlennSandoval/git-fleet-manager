@@ -21,6 +21,10 @@ Fleet scans also collect per-repository commit activity, branches, remotes,
 stash counts and upstream information, retaining individual query failures.
 `scan_roots` validates multiple configured roots and identifies each discovered
 repository by its root ID and native root-relative path.
+Discovery and shallow browsing share depth and exclusion rules, skip directory
+symlinks and filesystem boundaries, and report inaccessible paths. Filesystem
+boundary checks are supported on Unix; other platforms return an unsupported
+error rather than silently crossing a boundary.
 `apps/fleet-cli` does not yet provide fleet management commands. The earlier
 `git-monitor/git-fleet-manager` proof of concept explores additional
 capabilities, but its features and interfaces should not be assumed to exist
