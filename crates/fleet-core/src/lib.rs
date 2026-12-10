@@ -99,12 +99,21 @@ pub fn scan_with_options(root: impl AsRef<Path>, options: &DiscoveryOptions) -> 
 }
 
 fn walk(path: &Path, depth: usize, options: &DiscoveryOptions, result: &mut Discovery) {
-    match fs::metadata(path.join(".git")) {
-        Ok(marker) if marker.is_dir() || marker.is_file() => {
+    let marker = path.join(".git");
+    let is_repository = match fs::symlink_metadata(&marker) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            fs::metadata(&marker).map(|target| target.is_dir() || target.is_file())
+        }
+        Ok(metadata) => Ok(metadata.is_dir() || metadata.is_file()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    };
+    match is_repository {
+        Ok(true) => {
             result.repositories.push(path.to_owned());
             return;
         }
-        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+        Err(error) => {
             result.errors.push(DiscoveryError { path: path.to_owned(), error });
             return;
         }
@@ -124,6 +133,11 @@ fn walk(path: &Path, depth: usize, options: &DiscoveryOptions, result: &mut Disc
         if name.to_string_lossy().starts_with('.') || options.exclude_dirs.contains(&name) { continue; }
         let child = entry.path();
         match entry.file_type() {
+            Ok(kind) if kind.is_symlink() => {
+                if let Err(error) = fs::metadata(&child) {
+                    result.errors.push(DiscoveryError { path: child, error });
+                }
+            }
             Ok(kind) if kind.is_dir() => walk(&child, depth + 1, options, result),
             Ok(_) => {},
             Err(error) => result.errors.push(DiscoveryError { path: child, error }),
