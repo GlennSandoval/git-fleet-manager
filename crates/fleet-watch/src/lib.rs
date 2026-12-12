@@ -411,6 +411,8 @@ mod tests {
             snapshot: MonitorSnapshot { repositories: vec![previous], ..MonitorSnapshot::default() },
         };
         state.apply_scan(MultiRootFleet {
+            started_at: observed_at,
+            finished_at: observed_at,
             roots: vec![root.clone()],
             repositories: Vec::new(),
             errors: vec![RootDiscoveryError {

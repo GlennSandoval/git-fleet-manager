@@ -5,6 +5,7 @@ use std::fs;
 use std::io;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
+use std::time::SystemTime;
 
 use crate::{discover_with_options, inspect_repositories, DiscoveryError, DiscoveryOptions, Repository};
 
@@ -61,6 +62,11 @@ pub struct MultiRootFleet {
     pub repositories: Vec<IdentifiedRepository>,
     /// Discovery failures, ordered by root ID and affected path.
     pub errors: Vec<RootDiscoveryError>,
+    /// Wall-clock time immediately before discovery, after root validation.
+    pub started_at: SystemTime,
+    /// Wall-clock time after discovery and repository inspection complete.
+    /// The system clock can change during a scan.
+    pub finished_at: SystemTime,
 }
 
 /// Discover and inspect repositories across multiple roots.
@@ -93,6 +99,7 @@ pub fn scan_roots(roots: &[RootConfig], max_workers: NonZeroUsize) -> io::Result
     }
     canonical_roots.sort_unstable_by(|a, b| a.id.cmp(&b.id));
 
+    let started_at = SystemTime::now();
     let mut paths = Vec::new();
     let mut identities = Vec::new();
     let mut errors = Vec::new();
@@ -123,5 +130,6 @@ pub fn scan_roots(roots: &[RootConfig], max_workers: NonZeroUsize) -> io::Result
     let repositories = identities.into_iter().zip(inspect_repositories(paths, max_workers).repositories)
         .map(|(id, repository)| IdentifiedRepository { id, repository })
         .collect();
-    Ok(MultiRootFleet { roots: canonical_roots, repositories, errors })
+    let finished_at = SystemTime::now();
+    Ok(MultiRootFleet { roots: canonical_roots, repositories, errors, started_at, finished_at })
 }

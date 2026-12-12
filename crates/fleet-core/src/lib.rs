@@ -40,6 +40,7 @@ pub use discovery::{browse_directory, discover, discover_with_options, BrowseEnt
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// Independently queried repository fields. An error identifies a failed
 /// operation rather than substituting an empty or clean value.
@@ -62,6 +63,9 @@ pub struct Repository {
 pub struct Fleet {
     pub repositories: Vec<Repository>,
     pub errors: Vec<DiscoveryError>,
+    /// Wall-clock time when repository inspection completed, not an atomic
+    /// observation time for the individual fields. Discovery, if any, precedes it.
+    pub observed_at: SystemTime,
 }
 
 /// Discover repositories and query their summaries.
@@ -105,11 +109,8 @@ pub fn inspect_repositories(
     max_workers: std::num::NonZeroUsize,
 ) -> Fleet {
     if max_workers.get() == 1 {
-        let mut fleet = Fleet { repositories: Vec::new(), errors: Vec::new() };
-        for path in paths {
-            fleet.repositories.push(inspect(&path));
-        }
-        return fleet;
+        let repositories = paths.iter().map(|path| inspect(path)).collect();
+        return Fleet { repositories, errors: Vec::new(), observed_at: SystemTime::now() };
     }
     let next = std::sync::atomic::AtomicUsize::new(0);
     let results = std::sync::Mutex::new(Vec::with_capacity(paths.len()));
@@ -128,11 +129,8 @@ pub fn inspect_repositories(
     });
     let mut results = results.into_inner().unwrap();
     results.sort_unstable_by_key(|(index, _)| *index);
-    let mut fleet = Fleet { repositories: Vec::new(), errors: Vec::new() };
-    for (_, (_, result)) in paths.into_iter().zip(results) {
-        fleet.repositories.push(result);
-    }
-    fleet
+    let repositories = results.into_iter().map(|(_, result)| result).collect();
+    Fleet { repositories, errors: Vec::new(), observed_at: SystemTime::now() }
 }
 
 fn inspect(path: &Path) -> Repository {

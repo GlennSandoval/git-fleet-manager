@@ -71,7 +71,10 @@ fn orders_multiple_roots_and_preserves_identities_across_rescans() {
     let expected = vec![id("a", "alpha"), id("a", "zeta"), id("z", "alpha")];
 
     for count in [1, 2, 8] {
+        let before = SystemTime::now();
         let fleet = scan_roots(&roots, workers(count)).unwrap();
+        let after = SystemTime::now();
+        assert!(before <= fleet.started_at && fleet.started_at <= fleet.finished_at && fleet.finished_at <= after);
         assert!(fleet.errors.is_empty(), "{:?}", fleet.errors);
         assert_eq!(fleet.roots.iter().map(|root| root.id.as_str()).collect::<Vec<_>>(), ["a", "z"]);
         assert_eq!(fleet.repositories.iter().map(|item| &item.id).collect::<Vec<_>>(), expected.iter().collect::<Vec<_>>());
@@ -161,7 +164,10 @@ fn retains_discovery_errors_failed_summaries_and_non_utf8_identity() {
     init(&path.join(&name));
     fs::create_dir_all(path.join("broken/.git")).unwrap();
     symlink(path.join("missing"), path.join("dangling")).unwrap();
+    let before = SystemTime::now();
     let fleet = scan_roots(&[root("root", path.clone(), 1)], workers(2)).unwrap();
+    let after = SystemTime::now();
+    assert!(before <= fleet.started_at && fleet.started_at <= fleet.finished_at && fleet.finished_at <= after);
     assert_eq!(fleet.errors.len(), 1);
     assert_eq!(fleet.errors[0].root_id, "root");
     assert_eq!(fleet.errors[0].error.path, fs::canonicalize(&path).unwrap().join("dangling"));
