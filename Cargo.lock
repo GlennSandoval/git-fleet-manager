@@ -186,13 +186,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fleet-cli"
-version = "0.1.0"
-dependencies = [
- "fleet-core",
-]
-
-[[package]]
 name = "fleet-core"
 version = "0.1.0"
 
