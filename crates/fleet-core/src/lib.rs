@@ -1,6 +1,8 @@
 //! Core functionality for working with fleets of local Git repositories.
 
 mod git;
+mod submodule;
+pub use submodule::{submodules, Submodule, SubmoduleCheckout};
 mod fleet_roots;
 pub use fleet_roots::{scan_roots, IdentifiedRepository, MultiRootFleet, RepositoryId, RootConfig, RootDiscoveryError};
 mod activity;
