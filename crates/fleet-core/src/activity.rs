@@ -88,6 +88,7 @@ fn is_unborn(path: &Path) -> io::Result<bool> {
     let mut command = Command::new("git");
     command.arg("-C").arg(path)
         .args(["status", "--porcelain=v2", "--branch", "--untracked-files=no"])
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0");
     let bytes = output(&mut command, "status")?;
     let oid = bytes.split(|byte| *byte == b'\n')

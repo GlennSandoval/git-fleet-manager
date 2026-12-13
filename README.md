@@ -1,12 +1,34 @@
 # Git Fleet Manager
 
 Git Fleet Manager provides reusable Rust libraries for inspecting and managing
-fleets of local Git repositories. Lazyfleet is a demonstration of what can be
-built with those libraries: a terminal interface for browsing repositories and
-running Git actions.
+fleets of local Git repositories. Use `fleet-dash` to watch repositories or
+[Lazyfleet](apps/lazyfleet/README.md) to browse them and run Git actions.
 
-See the [Lazyfleet guide](apps/lazyfleet/README.md) for installation,
-configuration and usage.
+## Watch a fleet with fleet-dash
+
+Run this read-only dashboard in a terminal pane beside your coding agent.
+With Rust and Git installed, run from the workspace root:
+
+```sh
+cargo run -p fleet-dash -- ~/repos
+```
+
+To run it from anywhere, use `cargo install --path apps/fleet-dash`. With no
+arguments, `fleet-dash` watches the current directory. Pass one or more
+non-overlapping directories to watch other roots. With multiple roots, the
+number before each repository name is the root's position on the command line.
+Use `--depth N` to change the search depth (default `2`, root `0`).
+
+Stale repositories appear first, then dirty working trees, then clean trees
+with outgoing or incoming commits. `↑` and `↓` count commits ahead of and
+behind the locally known upstream. The dashboard does not fetch. `none` means
+there is no upstream. Stale rows may show older data and do not count towards
+the dirty total.
+
+Use `j`/`k` or the arrow keys to select a repository and `[`/`]` to scroll its
+changed paths. A file with both staged and unstaged changes appears in both
+groups. The dashboard watches for changes and rescans every 30 seconds. Press
+`r` to request a scan or `q` to quit.
 
 ## Libraries
 

@@ -190,6 +190,16 @@ name = "fleet-core"
 version = "0.1.0"
 
 [[package]]
+name = "fleet-dash"
+version = "0.1.0"
+dependencies = [
+ "crossterm",
+ "fleet-core",
+ "fleet-watch",
+ "ratatui",
+]
+
+[[package]]
 name = "fleet-metadata"
 version = "0.1.0"
 dependencies = [
