@@ -1,0 +1,326 @@
+use std::borrow::Cow;
+
+use fleet_core::{Head, Status};
+use fleet_watch::{MonitorSnapshot, MonitoredRepository};
+use ratatui::{
+    Frame,
+    layout::{Constraint, Layout, Rect},
+    style::{Color, Stylize},
+    text::{Line, Span},
+    widgets::{Cell, Paragraph, Row, Table, Wrap},
+};
+
+#[derive(Default)]
+pub(super) struct Dashboard {
+    snapshot: MonitorSnapshot,
+    selected: usize,
+    file_offset: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum State {
+    Stale,
+    Dirty,
+    OutOfSync,
+    Clean,
+}
+
+fn state(repo: &MonitoredRepository) -> State {
+    match &repo.summary.status {
+        Err(_) => State::Stale,
+        _ if repo.stale => State::Stale,
+        Ok(status) if !status.is_clean() => State::Dirty,
+        _ => match &repo.summary.upstream {
+            Ok(Some(up)) if up.ahead != 0 || up.behind != 0 => State::OutOfSync,
+            _ => State::Clean,
+        },
+    }
+}
+
+impl Dashboard {
+    pub(super) fn update(&mut self, mut snapshot: MonitorSnapshot) {
+        let previous = self.snapshot.repositories.get(self.selected);
+        let repos = &mut snapshot.repositories;
+        repos.sort_by_key(state);
+        self.selected = previous
+            .and_then(|old| repos.iter().position(|repo| repo.id == old.id))
+            .unwrap_or_else(|| {
+                self.file_offset = 0;
+                self.selected.min(repos.len().saturating_sub(1))
+            });
+        self.snapshot = snapshot;
+    }
+
+    pub(super) fn move_by(&mut self, delta: isize) {
+        let last = self.snapshot.repositories.len().saturating_sub(1);
+        let next = self.selected.saturating_add_signed(delta).min(last);
+        if next != self.selected {
+            self.selected = next;
+            self.file_offset = 0;
+        }
+    }
+
+    pub(super) fn scroll_files(&mut self, delta: isize) {
+        self.file_offset = self.file_offset.saturating_add_signed(delta);
+    }
+
+    pub(super) fn draw(&mut self, frame: &mut Frame, multiple: bool) {
+        let area = frame.area();
+        if area.width < 34 || area.height < 8 {
+            frame.render_widget("q quit | Need 34x8", area);
+            return;
+        }
+        let repos = &self.snapshot.repositories;
+        let dirty = repos.iter().filter(|r| state(r) == State::Dirty).count();
+        let stale = repos.iter().filter(|r| state(r) == State::Stale).count();
+        let warning = self
+            .snapshot
+            .errors
+            .first()
+            .map(|e| format!("Incomplete scan: {e}"))
+            .or_else(|| {
+                self.snapshot
+                    .watcher_error
+                    .as_ref()
+                    .map(|e| format!("Watch error: {e}"))
+            });
+        let [header, alert, body, footer] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Length(u16::from(warning.is_some())),
+            Constraint::Min(0),
+            Constraint::Length(1),
+        ])
+        .areas(area);
+        let title = Line::from(vec![
+            " fleet-dash ".cyan().bold().reversed(),
+            format!(" {}", repos.len()).bold(),
+            if area.width >= 38 { " repos  " } else { " · " }.into(),
+            format!("{dirty} dirty ").yellow(),
+            format!("{stale} stale").fg(if stale > 0 { Color::Red } else { Color::Gray }),
+        ]);
+        frame.render_widget(title, header);
+        if let Some(message) = warning {
+            frame.render_widget(message.red(), alert);
+        }
+        let keys = if area.width >= 58 {
+            " j/k select   [/] scroll files   r refresh   q quit"
+        } else {
+            "j/k move  [] files  r scan  q quit"
+        };
+        frame.render_widget(keys.cyan(), footer);
+        let Some(repo) = repos.get(self.selected) else {
+            let message = if self.snapshot.errors.is_empty() {
+                "No repositories found. Check the roots and --depth, or press r to rescan."
+            } else {
+                "Repository list unavailable. Press r to retry."
+            };
+            frame.render_widget(Paragraph::new(message).wrap(Wrap { trim: true }), body);
+            return;
+        };
+
+        let rows = repos.len().min(usize::from(body.height / 2 - 1));
+        let start = self
+            .selected
+            .saturating_sub(rows / 2)
+            .min(repos.len() - rows);
+        let [list, details] =
+            Layout::vertical([Constraint::Length(rows as u16 + 1), Constraint::Min(0)]).areas(body);
+        let visible = &repos[start..start + rows];
+        draw_table(frame, list, visible, self.selected - start, multiple);
+        draw_details(frame, details, repo, &mut self.file_offset);
+    }
+}
+
+fn branch(repo: &MonitoredRepository) -> Cow<'_, str> {
+    match &repo.summary.head {
+        Ok(Head::Branch(name)) => name.as_str().into(),
+        Ok(Head::Detached(id)) => format!("detached {:.7}", id).into(),
+        Err(_) => "unknown".into(),
+    }
+}
+
+fn sync(repo: &MonitoredRepository) -> String {
+    match &repo.summary.upstream {
+        Ok(Some(up)) if up.ahead == 0 && up.behind == 0 => "synced".into(),
+        Ok(Some(up)) => format!("↑{} ↓{}", up.ahead, up.behind),
+        Ok(None) => "none".into(),
+        Err(_) => "unknown".into(),
+    }
+}
+
+fn draw_table(
+    frame: &mut Frame,
+    area: Rect,
+    repos: &[MonitoredRepository],
+    selected: usize,
+    multiple: bool,
+) {
+    let mut widths = vec![
+        Constraint::Fill(3),
+        Constraint::Length(5),
+        Constraint::Fill(2),
+    ];
+    let mut labels = vec!["  Repository", "Tree", "Branch"];
+    if area.width >= 52 {
+        widths.push(Constraint::Length(11));
+        labels.push("Upstream");
+    }
+    if area.width >= 82 {
+        widths.push(Constraint::Fill(4));
+        labels.push("Latest commit");
+    }
+    let rows = repos.iter().enumerate().map(|(i, repo)| {
+        let path = if repo.id.relative_path.as_os_str().is_empty() {
+            repo.path.file_name().unwrap_or(repo.path.as_os_str())
+        } else {
+            repo.id.relative_path.as_os_str()
+        };
+        let mut name = if i == selected { "› " } else { "  " }.to_owned();
+        if multiple {
+            name.push_str(&repo.id.root_id);
+            name.push(':');
+        }
+        name.push_str(&path.to_string_lossy());
+        let tree = match state(repo) {
+            State::Stale => "stale".red(),
+            State::Dirty => "dirty".yellow(),
+            State::OutOfSync | State::Clean => "clean".green(),
+        };
+        let mut cells = vec![
+            Cell::from(name),
+            Cell::from(tree),
+            Cell::from(Span::raw(branch(repo))),
+        ];
+        if area.width >= 52 {
+            cells.push(Cell::from(sync(repo)));
+        }
+        if area.width >= 82 {
+            let subject = match &repo.summary.latest_commit {
+                Ok(Some(commit)) => &commit.subject,
+                Ok(None) => "No commits",
+                Err(_) => "Unknown",
+            };
+            cells.push(Cell::from(subject));
+        }
+        let row = Row::new(cells);
+        if i == selected {
+            row.bold().reversed()
+        } else {
+            row
+        }
+    });
+    let table = Table::new(rows, widths).header(Row::new(labels).cyan().bold());
+    frame.render_widget(table, area);
+}
+
+fn draw_details(frame: &mut Frame, area: Rect, repo: &MonitoredRepository, offset: &mut usize) {
+    let [path, info, files] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Min(0),
+    ])
+    .areas(area);
+    let mut location = Line::from(format!("─ {}", repo.path.display()))
+        .cyan()
+        .bold();
+    if location.width() > usize::from(path.width) {
+        location = location.right_aligned();
+    }
+    frame.render_widget(location, path);
+    if let Some(error) = &repo.error {
+        let message = format!("Stale: {error}");
+        frame.render_widget(
+            Paragraph::new(message.red()).wrap(Wrap { trim: true }),
+            info.union(files),
+        );
+        return;
+    }
+    let Ok(status) = &repo.summary.status else {
+        frame.render_widget("Status unavailable".red(), info);
+        return;
+    };
+    let mut summary = vec![
+        format!("{} staged  ", status.staged.len()).green(),
+        format!("{} unstaged  ", status.unstaged.len()).yellow(),
+        format!("{} untracked", status.untracked.len()).magenta(),
+    ];
+    if let Ok(count) = repo.summary.stash_count {
+        let stashes = format!("  {count} stashes");
+        if summary.iter().map(Span::width).sum::<usize>() + stashes.len() <= usize::from(info.width)
+        {
+            summary.push(stashes.into());
+        }
+    }
+    frame.render_widget(Line::from(summary), info);
+    let mut lines = Vec::new();
+    let height = usize::from(files.height);
+    let metadata_rows = height.saturating_sub(usize::from(!status.is_clean()));
+    if metadata_rows > 0 && (area.width < 52 || status.is_clean()) {
+        let tracking = match &repo.summary.upstream {
+            Ok(Some(up)) => up
+                .reference
+                .strip_prefix("refs/remotes/")
+                .unwrap_or(&up.reference),
+            _ => "upstream",
+        };
+        lines.push(Line::from(format!(
+            "{} · {tracking}: {}",
+            branch(repo),
+            sync(repo)
+        )));
+    }
+    if lines.len() < metadata_rows && (area.width < 82 || status.is_clean()) {
+        match &repo.summary.latest_commit {
+            Ok(Some(c)) => lines.push(Line::from(format!("{:.7} {}", c.id, c.subject)).dim()),
+            Ok(None) => lines.push(Line::from("No commits yet").dim()),
+            Err(_) => lines.push(Line::from("Commit unavailable").red()),
+        }
+    }
+    let available = height - lines.len();
+    append_files(&mut lines, status, offset, available);
+    frame.render_widget(Paragraph::new(lines), files);
+}
+
+fn append_files<'a>(
+    lines: &mut Vec<Line<'a>>,
+    status: &'a Status,
+    offset: &mut usize,
+    available: usize,
+) {
+    let count = status.staged.len() + status.unstaged.len() + status.untracked.len();
+    let show_range = available > 1 && count > available;
+    let limit = available - usize::from(show_range);
+    *offset = (*offset).min(count.saturating_sub(limit));
+    let groups = [
+        ("staged   ", Color::Green, &status.staged),
+        ("unstaged ", Color::Yellow, &status.unstaged),
+        ("untracked", Color::Magenta, &status.untracked),
+    ];
+    lines.extend(
+        groups
+            .into_iter()
+            .flat_map(|(label, color, paths)| paths.iter().map(move |path| (label, color, path)))
+            .skip(*offset)
+            .take(limit)
+            .map(|(label, color, path)| {
+                Line::from(vec![
+                    label.fg(color),
+                    Span::raw("  "),
+                    Span::raw(path.to_string_lossy()),
+                ])
+            }),
+    );
+    if show_range {
+        lines.push(
+            Line::from(format!(
+                "[ / ]  {}–{} of {count}",
+                *offset + 1,
+                *offset + limit
+            ))
+            .dim(),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests;
