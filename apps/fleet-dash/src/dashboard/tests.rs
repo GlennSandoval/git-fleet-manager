@@ -51,6 +51,99 @@ fn screen(app: &mut Dashboard, width: u16, height: u16) -> String {
         .join("\n")
 }
 
+fn mouse(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
+    MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: crossterm::event::KeyModifiers::NONE,
+    }
+}
+
+#[test]
+fn clicking_a_scrolled_row_accounts_for_warnings_and_keeps_it_under_the_pointer() {
+    let mut app = Dashboard::default();
+    app.update(MonitorSnapshot {
+        repositories: (0..8)
+            .map(|i| repo(&format!("project-{i}"), Status::default()))
+            .collect(),
+        watcher_error: Some("watch unavailable".into()),
+        ..Default::default()
+    });
+    app.move_by(3);
+    let view = screen(&mut app, 60, 11);
+    let row = view
+        .lines()
+        .position(|line| line.contains("project-4"))
+        .unwrap();
+    let click = mouse(MouseEventKind::Down(MouseButton::Left), 59, row as u16);
+    app.mouse(click);
+    let view = screen(&mut app, 60, 11);
+    assert!(view.lines().nth(row).unwrap().contains("› project-4"));
+    assert!(view.contains("/fleet/project-4"));
+
+    // After shrinking to a single row, only that row can select a repository.
+    let view = screen(&mut app, 34, 8);
+    assert!(view.contains("› project-4"));
+    app.mouse(mouse(MouseEventKind::ScrollDown, 0, 3));
+    assert!(screen(&mut app, 34, 8).contains("› project-5"));
+}
+
+#[test]
+fn wheel_scrolls_only_the_target_pane_and_selection_resets_file_scroll() {
+    let mut app = Dashboard::default();
+    let status = Status {
+        untracked: vec!["first".into(), "last".into()],
+        ..Default::default()
+    };
+    app.update(MonitorSnapshot {
+        repositories: vec![repo("api", status), repo("web", Status::default())],
+        ..Default::default()
+    });
+    let view = screen(&mut app, 34, 8);
+    assert!(view.contains("first"));
+    app.mouse(mouse(MouseEventKind::ScrollDown, 1, 6));
+    let view = screen(&mut app, 34, 8);
+    assert!(view.contains("› api") && view.contains("last"));
+    app.mouse(mouse(MouseEventKind::ScrollUp, 1, 6));
+    assert!(screen(&mut app, 34, 8).contains("first"));
+
+    app.mouse(mouse(MouseEventKind::ScrollDown, 1, 6));
+    app.mouse(mouse(MouseEventKind::ScrollDown, 1, 2));
+    assert!(screen(&mut app, 34, 8).contains("› web"));
+    app.mouse(mouse(MouseEventKind::ScrollUp, 1, 3));
+    let view = screen(&mut app, 34, 8);
+    assert!(view.contains("› api") && view.contains("first"));
+}
+
+#[test]
+fn non_row_clicks_and_hidden_rows_cannot_change_selection() {
+    let mut app = Dashboard::default();
+    app.update(MonitorSnapshot {
+        repositories: vec![
+            repo("api", Status::default()),
+            repo("web", Status::default()),
+        ],
+        ..Default::default()
+    });
+    let view = screen(&mut app, 40, 10);
+    let left = MouseEventKind::Down(MouseButton::Left);
+    for row in [0, 1, 4, 9] {
+        app.mouse(mouse(left, 3, row));
+        app.mouse(mouse(MouseEventKind::ScrollDown, 3, row));
+    }
+    app.mouse(mouse(MouseEventKind::Down(MouseButton::Right), 3, 3));
+    app.mouse(mouse(MouseEventKind::Up(MouseButton::Left), 3, 3));
+    app.mouse(mouse(left, 40, 3));
+    assert_eq!(screen(&mut app, 40, 10), view);
+    assert!(screen(&mut app, 30, 10).contains("Need 34x8"));
+    app.mouse(mouse(left, 3, 3));
+    assert!(screen(&mut app, 40, 10).contains("› api"));
+    app.update(MonitorSnapshot::default());
+    assert!(screen(&mut app, 40, 10).contains("No repositories found"));
+    assert!(!app.mouse(mouse(left, 3, 3)));
+}
+
 #[test]
 fn stale_data_is_not_counted_as_current_or_presented_as_clean() {
     let mut app = Dashboard::default();

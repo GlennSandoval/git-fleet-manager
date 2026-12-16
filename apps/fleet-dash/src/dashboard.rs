@@ -1,10 +1,11 @@
 use std::borrow::Cow;
 
+use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use fleet_core::{Head, Status};
 use fleet_watch::{MonitorSnapshot, MonitoredRepository};
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout, Rect},
+    layout::{Constraint, Layout, Position, Rect},
     style::{Color, Stylize},
     text::{Line, Span},
     widgets::{Cell, Paragraph, Row, Table, Wrap},
@@ -15,6 +16,15 @@ pub(super) struct Dashboard {
     snapshot: MonitorSnapshot,
     selected: usize,
     file_offset: usize,
+    clicked_row: Option<usize>,
+    mouse_areas: MouseAreas,
+}
+
+#[derive(Default)]
+struct MouseAreas {
+    rows: Rect,
+    first: usize,
+    details: Rect,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -46,6 +56,7 @@ impl Dashboard {
             .and_then(|old| repos.iter().position(|repo| repo.id == old.id))
             .unwrap_or_else(|| {
                 self.file_offset = 0;
+                self.clicked_row = None;
                 self.selected.min(repos.len().saturating_sub(1))
             });
         self.snapshot = snapshot;
@@ -54,8 +65,13 @@ impl Dashboard {
     pub(super) fn move_by(&mut self, delta: isize) {
         let last = self.snapshot.repositories.len().saturating_sub(1);
         let next = self.selected.saturating_add_signed(delta).min(last);
+        self.select(next, None);
+    }
+
+    fn select(&mut self, next: usize, clicked_row: Option<usize>) {
         if next != self.selected {
             self.selected = next;
+            self.clicked_row = clicked_row;
             self.file_offset = 0;
         }
     }
@@ -64,7 +80,31 @@ impl Dashboard {
         self.file_offset = self.file_offset.saturating_add_signed(delta);
     }
 
+    pub(super) fn mouse(&mut self, event: MouseEvent) -> bool {
+        let pos = Position::new(event.column, event.row);
+        let rows = self.mouse_areas.rows;
+        let delta = match event.kind {
+            MouseEventKind::Down(MouseButton::Left) if rows.contains(pos) => {
+                let row = usize::from(event.row - rows.y);
+                self.select(self.mouse_areas.first + row, Some(row));
+                return true;
+            }
+            MouseEventKind::ScrollUp => -1,
+            MouseEventKind::ScrollDown => 1,
+            _ => return false,
+        };
+        if rows.contains(pos) {
+            self.move_by(delta);
+        } else if self.mouse_areas.details.contains(pos) {
+            self.scroll_files(delta);
+        } else {
+            return false;
+        }
+        true
+    }
+
     pub(super) fn draw(&mut self, frame: &mut Frame, multiple: bool) {
+        self.mouse_areas = MouseAreas::default();
         let area = frame.area();
         if area.width < 34 || area.height < 8 {
             frame.render_widget("q quit | Need 34x8", area);
@@ -102,7 +142,9 @@ impl Dashboard {
         if let Some(message) = warning {
             frame.render_widget(message.red(), alert);
         }
-        let keys = if area.width >= 58 {
+        let keys = if area.width >= 72 {
+            " click or j/k select   wheel scroll   [/] files   r refresh   q quit"
+        } else if area.width >= 58 {
             " j/k select   [/] scroll files   r refresh   q quit"
         } else {
             "j/k move  [] files  r scan  q quit"
@@ -119,12 +161,16 @@ impl Dashboard {
         };
 
         let rows = repos.len().min(usize::from(body.height / 2 - 1));
-        let start = self
-            .selected
-            .saturating_sub(rows / 2)
-            .min(repos.len() - rows);
+        // Keep the clicked row under the pointer instead of recentring the list.
+        let anchor = self.clicked_row.unwrap_or(rows / 2).min(rows - 1);
+        let start = self.selected.saturating_sub(anchor).min(repos.len() - rows);
         let [list, details] =
             Layout::vertical([Constraint::Length(rows as u16 + 1), Constraint::Min(0)]).areas(body);
+        self.mouse_areas = MouseAreas {
+            rows: Rect::new(list.x, list.y + 1, list.width, rows as u16),
+            first: start,
+            details,
+        };
         let visible = &repos[start..start + rows];
         draw_table(frame, list, visible, self.selected - start, multiple);
         draw_details(frame, details, repo, &mut self.file_offset);

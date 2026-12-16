@@ -25,10 +25,14 @@ behind the locally known upstream. The dashboard does not fetch. `none` means
 there is no upstream. Stale rows may show older data and do not count towards
 the dirty total.
 
-Use `j`/`k` or the arrow keys to select a repository and `[`/`]` to scroll its
-changed paths. A file with both staged and unstaged changes appears in both
-groups. The dashboard watches for changes and rescans every 30 seconds. Press
-`r` to request a scan or `q` to quit.
+Click a repository row to select it. Use the mouse wheel over the repository
+list to change the selection or over the details to scroll changed paths.
+With the keyboard, use `j`/`k` or the arrow keys to select a repository and
+`[`/`]` to scroll its paths. A file with both staged and unstaged changes
+appears in both groups.
+
+The dashboard watches for changes and rescans every 30 seconds. Press `r` to
+request a scan or `q` to quit.
 
 ## Libraries
 

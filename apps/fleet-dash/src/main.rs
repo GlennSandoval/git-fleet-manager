@@ -3,12 +3,18 @@ mod dashboard;
 use std::{
     env, io,
     num::NonZeroUsize,
+    panic,
     path::PathBuf,
     thread,
     time::{Duration, Instant},
 };
 
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::{
+    event::{
+        self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers,
+    },
+    execute,
+};
 use fleet_core::{DiscoveryOptions, RootConfig};
 use fleet_watch::Monitor;
 
@@ -19,6 +25,8 @@ const USAGE: &str = "Usage: fleet-dash [--depth N] [DIRECTORY ...]
 Watch local Git repositories under one or more non-overlapping directories.
 Defaults to the current directory and a search depth of 2 (root = 0).
 
+Click a repository to select it. Scroll over the list to change repositories
+or over the details to scroll changed paths.
 Up/Down or k/j select a repository, [ and ] scroll files, r refreshes, q quits.";
 
 fn main() -> io::Result<()> {
@@ -67,11 +75,19 @@ fn main() -> io::Result<()> {
     eprintln!("fleet-dash: scanning repositories...");
     let monitor = Monitor::start(roots, workers, Duration::from_secs(30))?;
     let result = run(&monitor, multiple);
-    result.and(ratatui::try_restore())
+    result
+        .and(execute!(io::stdout(), DisableMouseCapture))
+        .and(ratatui::try_restore())
 }
 
 fn run(monitor: &Monitor, multiple: bool) -> io::Result<()> {
     let mut terminal = ratatui::try_init()?;
+    let restore = panic::take_hook();
+    panic::set_hook(Box::new(move |info| {
+        let _ = execute!(io::stdout(), DisableMouseCapture);
+        restore(info);
+    }));
+    execute!(io::stdout(), EnableMouseCapture)?;
     let mut app = Dashboard::default();
     let mut next = Instant::now();
     loop {
@@ -80,13 +96,21 @@ fn run(monitor: &Monitor, multiple: bool) -> io::Result<()> {
             next = Instant::now() + Duration::from_secs(1);
         }
         terminal.draw(|frame| app.draw(frame, multiple))?;
-        if event::poll(next.saturating_duration_since(Instant::now()))? {
-            let Event::Key(key) = event::read()? else {
-                continue;
-            };
-            if key.kind == KeyEventKind::Release {
-                continue;
+        while let Some(remaining) = next.checked_duration_since(Instant::now()) {
+            if !event::poll(remaining)? {
+                break;
             }
+            let key = match event::read()? {
+                Event::Mouse(mouse) => {
+                    if app.mouse(mouse) {
+                        break;
+                    }
+                    continue;
+                }
+                Event::Resize(..) => break,
+                Event::Key(key) if key.kind != KeyEventKind::Release => key,
+                _ => continue,
+            };
             match key.code {
                 KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
                 KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
@@ -97,8 +121,9 @@ fn run(monitor: &Monitor, multiple: bool) -> io::Result<()> {
                 KeyCode::Down | KeyCode::Char('j') => app.move_by(1),
                 KeyCode::Char('[') => app.scroll_files(-1),
                 KeyCode::Char(']') => app.scroll_files(1),
-                _ => {}
+                _ => continue,
             }
+            break;
         }
     }
 }
