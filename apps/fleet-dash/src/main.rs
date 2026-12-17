@@ -25,9 +25,11 @@ const USAGE: &str = "Usage: fleet-dash [--depth N] [DIRECTORY ...]
 Watch local Git repositories under one or more non-overlapping directories.
 Defaults to the current directory and a search depth of 2 (root = 0).
 
-Click a repository to select it. Scroll over the list to change repositories
-or over the details to scroll changed paths.
-Up/Down or k/j select a repository, [ and ] scroll files, r refreshes, q quits.";
+Click a repository or use Up/Down or k/j to select it. Use [ and ] to select
+a file, then press Enter or click a file to see its diff. The wheel moves
+through repositories, files or diff lines under the pointer.
+In a diff, use j/k or PgUp/PgDn to scroll, Left/Right to pan and Esc to return.
+Press r to refresh or q to quit.";
 
 fn main() -> io::Result<()> {
     let mut args = env::args_os().skip(1);
@@ -97,7 +99,12 @@ fn run(monitor: &Monitor, multiple: bool) -> io::Result<()> {
         }
         terminal.draw(|frame| app.draw(frame, multiple))?;
         while let Some(remaining) = next.checked_duration_since(Instant::now()) {
-            if !event::poll(remaining)? {
+            let timeout = if app.loading_diff() {
+                remaining.min(Duration::from_millis(40))
+            } else {
+                remaining
+            };
+            if !event::poll(timeout)? {
                 break;
             }
             let key = match event::read()? {
@@ -112,15 +119,13 @@ fn run(monitor: &Monitor, multiple: bool) -> io::Result<()> {
                 _ => continue,
             };
             match key.code {
-                KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
+                KeyCode::Char('q') => return Ok(()),
                 KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     return Ok(());
                 }
                 KeyCode::Char('r') => monitor.refresh(),
-                KeyCode::Up | KeyCode::Char('k') => app.move_by(-1),
-                KeyCode::Down | KeyCode::Char('j') => app.move_by(1),
-                KeyCode::Char('[') => app.scroll_files(-1),
-                KeyCode::Char(']') => app.scroll_files(1),
+                code if app.key(code) => {}
+                KeyCode::Esc => return Ok(()),
                 _ => continue,
             }
             break;

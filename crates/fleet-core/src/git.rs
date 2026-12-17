@@ -3,6 +3,14 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 pub(crate) fn output(command: &mut Command, operation: &str) -> io::Result<Vec<u8>> {
+     output_with_status(command, operation, |exit| exit.success())
+ }
+ 
+ pub(crate) fn output_with_status(
+     command: &mut Command,
+     operation: &str,
+     accepted: impl FnOnce(std::process::ExitStatus) -> bool,
+ ) -> io::Result<Vec<u8>> {
     let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let stderr = child.stderr.take().unwrap();
     let reader = std::thread::spawn(move || {
@@ -16,7 +24,7 @@ pub(crate) fn output(command: &mut Command, operation: &str) -> io::Result<Vec<u
     let stderr = reader.join().map_err(|_| io::Error::other("Git stderr reader failed"))??;
     read?;
     if output.len() > 16 * 1024 * 1024 { return Err(io::Error::other(format!("Git {operation} output exceeds the size limit"))); }
-    if !exit.success() {
+     if !accepted(exit) {
         return Err(io::Error::other(format!("git {operation} failed ({exit}): {}", String::from_utf8_lossy(&stderr).trim())));
     }
     Ok(output)

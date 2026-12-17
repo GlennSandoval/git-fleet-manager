@@ -31,5 +31,14 @@ fn separates_staged_and_unstaged_changes() {
     assert!(fleet_core::diff_path(&root, DiffKind::Staged, "../file").is_err());
     assert!(fleet_core::diff_path(&root, DiffKind::Staged, "").is_err());
     assert!(diff(root.join("missing"), DiffKind::Unstaged).is_err());
+     fs::write(root.join("sub/-"), "new line\n").unwrap();
+     let before = fs::read(root.join(".git/index")).unwrap();
+     let patch = fleet_core::diff_untracked_path(&root, "sub/-").unwrap();
+     let patch = String::from_utf8(patch).unwrap();
+     assert!(patch.contains("--- /dev/null") && patch.contains("+new line"), "{patch}");
+     assert_eq!(fs::read(root.join(".git/index")).unwrap(), before);
+     for invalid in ["sub", "../file", "/file", "missing"] {
+         assert!(fleet_core::diff_untracked_path(&root, invalid).is_err());
+     }
     fs::remove_dir_all(root).unwrap();
 }

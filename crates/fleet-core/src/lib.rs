@@ -16,7 +16,7 @@ pub use worktree::{worktrees, Worktree};
 mod root;
 pub use root::repository_root;
 mod diff;
-pub use diff::{diff, diff_path, DiffKind};
+ pub use diff::{diff, diff_path, diff_untracked_path, DiffKind};
 mod remotes;
 pub use remotes::{remotes, Remote};
 mod stash;

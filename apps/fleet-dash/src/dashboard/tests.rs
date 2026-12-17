@@ -257,3 +257,87 @@ fn one_visible_file_is_scrollable_and_widening_restores_the_full_list() {
     let view = screen(&mut app, 80, 15);
     assert!(view.contains("first") && view.contains("last"));
 }
+
+#[test]
+fn opens_the_selected_comparison_and_follows_the_file_across_refreshes() {
+    use std::{fs, path::PathBuf, process::Command};
+
+    struct TempRepo(PathBuf);
+    impl Drop for TempRepo {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let root = std::env::temp_dir().join(format!("fleet-dash-diff-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let temp = TempRepo(root);
+    let root = &temp.0;
+    let git = |args: &[&str]| {
+        let result = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+    };
+    git(&["init", "-q"]);
+    fs::write(root.join("edited"), "in index\n").unwrap();
+    fs::write(root.join("gone"), "removed\n").unwrap();
+    git(&["add", "edited", "gone"]);
+    fs::write(root.join("edited"), "on disk\n").unwrap();
+    fs::remove_file(root.join("gone")).unwrap();
+    fs::write(root.join("new file"), "first\nsecond\nlast\n").unwrap();
+
+    let snapshot = || {
+        let mut entry = repo("project", fleet_core::status(root).unwrap());
+        entry.path = root.clone();
+        MonitorSnapshot {
+            repositories: vec![entry],
+            ..Default::default()
+        }
+    };
+    let mut app = Dashboard::default();
+    app.update(snapshot());
+    app.key(KeyCode::Enter);
+    app.diff.as_mut().unwrap().finish();
+    let view = screen(&mut app, 80, 16);
+    assert!(view.contains("+in index") && !view.contains("on disk"), "{view}");
+    app.key(KeyCode::Esc);
+
+    let view = screen(&mut app, 80, 16);
+    let row = view.lines().position(|s| s.contains("unstaged   edited")).unwrap();
+    app.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 15, row as u16));
+    app.diff.as_mut().unwrap().finish();
+    let view = screen(&mut app, 80, 16);
+    assert!(view.contains("-in index") && view.contains("+on disk"), "{view}");
+    app.key(KeyCode::Esc);
+
+    app.key(KeyCode::Char(']'));
+    app.key(KeyCode::Enter);
+    app.diff.as_mut().unwrap().finish();
+    let view = screen(&mut app, 80, 16);
+    assert!(view.contains("-removed") && view.contains("+++ /dev/null"), "{view}");
+    app.key(KeyCode::Esc);
+
+    app.key(KeyCode::Char(']'));
+    app.key(KeyCode::Enter);
+    app.diff.as_mut().unwrap().finish();
+    let view = screen(&mut app, 34, 8);
+    assert!(view.contains("--- /dev/null") && !view.contains("+last"), "{view}");
+    app.key(KeyCode::PageDown);
+    assert!(screen(&mut app, 34, 8).contains("+last"));
+
+    fs::write(root.join("another"), "unrelated\n").unwrap();
+    fs::write(root.join("new file"), "refreshed\n").unwrap();
+    app.update(snapshot());
+    app.diff.as_mut().unwrap().finish();
+    let view = screen(&mut app, 80, 16);
+    assert!(view.contains("+refreshed") && !view.contains("unrelated"), "{view}");
+    fs::remove_file(root.join("new file")).unwrap();
+    app.update(snapshot());
+    assert!(screen(&mut app, 80, 16).contains("› project"));
+}

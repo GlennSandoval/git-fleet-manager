@@ -1,6 +1,9 @@
-use std::borrow::Cow;
+mod diff;
 
-use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+use std::{borrow::Cow, path::Path, sync::Arc};
+
+use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
+use diff::DiffView;
 use fleet_core::{Head, Status};
 use fleet_watch::{MonitorSnapshot, MonitoredRepository};
 use ratatui::{
@@ -15,9 +18,51 @@ use ratatui::{
 pub(super) struct Dashboard {
     snapshot: MonitorSnapshot,
     selected: usize,
-    file_offset: usize,
+    files: FileList,
+    diff: Option<DiffView>,
     clicked_row: Option<usize>,
     mouse_areas: MouseAreas,
+}
+
+#[derive(Default)]
+struct FileList {
+    selected: usize,
+    offset: usize,
+    rows: Rect,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FileKind {
+    Staged,
+    Unstaged,
+    Untracked,
+}
+
+impl FileKind {
+    fn label(self) -> Span<'static> {
+        match self {
+            Self::Staged => "staged   ".green(),
+            Self::Unstaged => "unstaged ".yellow(),
+            Self::Untracked => "untracked".magenta(),
+        }
+    }
+}
+
+fn files(status: &Status) -> impl Iterator<Item = (FileKind, &Path)> {
+    [
+        (FileKind::Staged, &status.staged),
+        (FileKind::Unstaged, &status.unstaged),
+        (FileKind::Untracked, &status.untracked),
+    ]
+    .into_iter()
+    .flat_map(|(kind, paths)| paths.iter().map(move |path| (kind, path.as_path())))
+}
+
+fn file_at(repo: &MonitoredRepository, index: usize) -> Option<(FileKind, &Path)> {
+    if repo.stale {
+        return None;
+    }
+    files(repo.summary.status.as_ref().ok()?).nth(index)
 }
 
 #[derive(Default)]
@@ -52,13 +97,30 @@ impl Dashboard {
         let previous = self.snapshot.repositories.get(self.selected);
         let repos = &mut snapshot.repositories;
         repos.sort_by_key(state);
-        self.selected = previous
-            .and_then(|old| repos.iter().position(|repo| repo.id == old.id))
-            .unwrap_or_else(|| {
-                self.file_offset = 0;
-                self.clicked_row = None;
-                self.selected.min(repos.len().saturating_sub(1))
-            });
+        let next = previous.and_then(|old| repos.iter().position(|repo| repo.id == old.id));
+        if let (Some(old), Some(next)) = (previous, next) {
+            self.selected = next;
+            let repo = &repos[next];
+            if repo.stale || !Arc::ptr_eq(&old.summary, &repo.summary) {
+                let selected = file_at(old, self.files.selected).and_then(|file| {
+                    let status = repo.summary.status.as_ref().ok()?;
+                    files(status).enumerate().find(|(_, item)| *item == file)
+                });
+                if let Some((index, (kind, path))) = selected.filter(|_| !repo.stale) {
+                    self.files.selected = index;
+                    if let Some(diff) = &mut self.diff {
+                        diff.load(&repo.path, kind, path);
+                    }
+                } else {
+                    self.diff = None;
+                }
+            }
+        } else {
+            self.files = FileList::default();
+            self.diff = None;
+            self.clicked_row = None;
+            self.selected = self.selected.min(repos.len().saturating_sub(1));
+        }
         self.snapshot = snapshot;
     }
 
@@ -72,18 +134,65 @@ impl Dashboard {
         if next != self.selected {
             self.selected = next;
             self.clicked_row = clicked_row;
-            self.file_offset = 0;
+            self.files = FileList::default();
         }
     }
 
-    pub(super) fn scroll_files(&mut self, delta: isize) {
-        self.file_offset = self.file_offset.saturating_add_signed(delta);
+    fn scroll_files(&mut self, delta: isize) {
+        self.files.selected = self.files.selected.saturating_add_signed(delta);
+    }
+
+    fn open_diff(&mut self) {
+        let Some(repo) = self.snapshot.repositories.get(self.selected) else {
+            return;
+        };
+        if let Some((kind, path)) = file_at(repo, self.files.selected) {
+            let mut diff = DiffView::default();
+            diff.load(&repo.path, kind, path);
+            self.diff = Some(diff);
+        }
+    }
+
+    pub(super) fn loading_diff(&self) -> bool {
+        self.diff.as_ref().is_some_and(DiffView::pending)
+    }
+
+    pub(super) fn key(&mut self, key: KeyCode) -> bool {
+        if let Some(diff) = &mut self.diff {
+            if key == KeyCode::Esc {
+                self.diff = None;
+                return true;
+            }
+            return diff.key(key);
+        }
+        match key {
+            KeyCode::Up | KeyCode::Char('k') => self.move_by(-1),
+            KeyCode::Down | KeyCode::Char('j') => self.move_by(1),
+            KeyCode::Char('[') => self.scroll_files(-1),
+            KeyCode::Char(']') => self.scroll_files(1),
+            KeyCode::Enter => self.open_diff(),
+            _ => return false,
+        }
+        true
     }
 
     pub(super) fn mouse(&mut self, event: MouseEvent) -> bool {
         let pos = Position::new(event.column, event.row);
+        if let Some(diff) = &mut self.diff {
+            match event.kind {
+                MouseEventKind::ScrollUp => diff.scroll(-1),
+                MouseEventKind::ScrollDown => diff.scroll(1),
+                _ => return false,
+            }
+            return true;
+        }
         let rows = self.mouse_areas.rows;
         let delta = match event.kind {
+            MouseEventKind::Down(MouseButton::Left) if self.files.rows.contains(pos) => {
+                self.files.selected = self.files.offset + usize::from(event.row - self.files.rows.y);
+                self.open_diff();
+                return true;
+            }
             MouseEventKind::Down(MouseButton::Left) if rows.contains(pos) => {
                 let row = usize::from(event.row - rows.y);
                 self.select(self.mouse_areas.first + row, Some(row));
@@ -105,12 +214,18 @@ impl Dashboard {
 
     pub(super) fn draw(&mut self, frame: &mut Frame, multiple: bool) {
         self.mouse_areas = MouseAreas::default();
+        self.files.rows = Rect::default();
         let area = frame.area();
         if area.width < 34 || area.height < 8 {
             frame.render_widget("q quit | Need 34x8", area);
             return;
         }
         let repos = &self.snapshot.repositories;
+        if let Some(diff) = &mut self.diff {
+            let (kind, path) = file_at(&repos[self.selected], self.files.selected).unwrap();
+            diff.draw(frame, kind, path);
+            return;
+        }
         let dirty = repos.iter().filter(|r| state(r) == State::Dirty).count();
         let stale = repos.iter().filter(|r| state(r) == State::Stale).count();
         let warning = self
@@ -143,11 +258,11 @@ impl Dashboard {
             frame.render_widget(message.red(), alert);
         }
         let keys = if area.width >= 72 {
-            " click or j/k select   wheel scroll   [/] files   r refresh   q quit"
-        } else if area.width >= 58 {
-            " j/k select   [/] scroll files   r refresh   q quit"
+            " j/k repo   [/] file   Enter or click: diff   r refresh   q quit"
+        } else if area.width >= 50 {
+            " j/k repo  [] file  Enter diff  r refresh  q quit"
         } else {
-            "j/k move  [] files  r scan  q quit"
+            "j/k repo [] file Enter diff r q"
         };
         frame.render_widget(keys.cyan(), footer);
         let Some(repo) = repos.get(self.selected) else {
@@ -173,7 +288,7 @@ impl Dashboard {
         };
         let visible = &repos[start..start + rows];
         draw_table(frame, list, visible, self.selected - start, multiple);
-        draw_details(frame, details, repo, &mut self.file_offset);
+        draw_details(frame, details, repo, &mut self.files);
     }
 }
 
@@ -259,7 +374,7 @@ fn draw_table(
     frame.render_widget(table, area);
 }
 
-fn draw_details(frame: &mut Frame, area: Rect, repo: &MonitoredRepository, offset: &mut usize) {
+fn draw_details(frame: &mut Frame, area: Rect, repo: &MonitoredRepository, list: &mut FileList) {
     let [path, info, files] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
@@ -322,50 +437,47 @@ fn draw_details(frame: &mut Frame, area: Rect, repo: &MonitoredRepository, offse
             Err(_) => lines.push(Line::from("Commit unavailable").red()),
         }
     }
+    let first = files.y + lines.len() as u16;
     let available = height - lines.len();
-    append_files(&mut lines, status, offset, available);
+    let visible = append_files(&mut lines, status, list, available);
+    list.rows = Rect::new(files.x, first, files.width, visible as u16);
     frame.render_widget(Paragraph::new(lines), files);
 }
 
 fn append_files<'a>(
     lines: &mut Vec<Line<'a>>,
     status: &'a Status,
-    offset: &mut usize,
+    list: &mut FileList,
     available: usize,
-) {
+) -> usize {
     let count = status.staged.len() + status.unstaged.len() + status.untracked.len();
     let show_range = available > 1 && count > available;
     let limit = available - usize::from(show_range);
-    *offset = (*offset).min(count.saturating_sub(limit));
-    let groups = [
-        ("staged   ", Color::Green, &status.staged),
-        ("unstaged ", Color::Yellow, &status.unstaged),
-        ("untracked", Color::Magenta, &status.untracked),
-    ];
-    lines.extend(
-        groups
-            .into_iter()
-            .flat_map(|(label, color, paths)| paths.iter().map(move |path| (label, color, path)))
-            .skip(*offset)
-            .take(limit)
-            .map(|(label, color, path)| {
-                Line::from(vec![
-                    label.fg(color),
-                    Span::raw("  "),
-                    Span::raw(path.to_string_lossy()),
-                ])
-            }),
-    );
+    list.selected = list.selected.min(count.saturating_sub(1));
+    list.offset = list
+        .offset
+        .max((list.selected + 1).saturating_sub(limit))
+        .min(list.selected)
+        .min(count.saturating_sub(limit));
+    for (i, (kind, path)) in files(status).skip(list.offset).take(limit).enumerate() {
+        let line = Line::from(vec![kind.label(), "  ".into(), path.to_string_lossy().into()]);
+        lines.push(if list.offset + i == list.selected {
+            line.reversed()
+        } else {
+            line
+        });
+    }
     if show_range {
         lines.push(
             Line::from(format!(
                 "[ / ]  {}–{} of {count}",
-                *offset + 1,
-                *offset + limit
+                list.offset + 1,
+                list.offset + limit
             ))
             .dim(),
         );
     }
+    count.min(limit)
 }
 
 #[cfg(test)]

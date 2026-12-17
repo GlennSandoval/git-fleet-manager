@@ -26,10 +26,16 @@ there is no upstream. Stale rows may show older data and do not count towards
 the dirty total.
 
 Click a repository row to select it. Use the mouse wheel over the repository
-list to change the selection or over the details to scroll changed paths.
-With the keyboard, use `j`/`k` or the arrow keys to select a repository and
-`[`/`]` to scroll its paths. A file with both staged and unstaged changes
-appears in both groups.
+list to change the selection or over the details to select a changed file.
+With the keyboard, use `j`/`k` or the up and down arrows to select a repository
+and `[`/`]` to select a file.
+
+Click a file or press Enter to see its diff. Staged rows compare the index
+with `HEAD`; unstaged rows compare the working tree with the index. A file
+can appear in both groups. Deleted files show removed lines, and untracked
+files show additions without staging them. Git may show a summary for binary
+files. Scroll with the wheel, `j`/`k`, or Page Up/Page Down. Use the left and
+right arrows to pan across long lines. Press Esc to return to the dashboard.
 
 The dashboard watches for changes and rescans every 30 seconds. Press `r` to
 request a scan or `q` to quit.

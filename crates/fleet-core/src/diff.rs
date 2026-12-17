@@ -2,7 +2,7 @@ use std::io;
 use std::path::Path;
 use std::process::Command;
 
-use crate::git::output;
+ use crate::git::{output, output_with_status};
 
 /// The changes to compare when reading a repository diff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,20 +30,56 @@ pub fn diff(path: impl AsRef<Path>, kind: DiffKind) -> io::Result<Vec<u8>> {
 /// empty paths are rejected. Other diff behaviour is the same as [`diff`].
 pub fn diff_path(path: impl AsRef<Path>, kind: DiffKind, relative_path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
     let relative_path = relative_path.as_ref();
+     validate_path(relative_path)?;
+     run_diff(path.as_ref(), kind, Some(relative_path))
+ }
+ 
+ /// Show one working-tree file as an addition against `/dev/null`, without
+ /// staging it. Supply the repository root and a relative path from
+ /// [`crate::Status::untracked`]. This does not recheck tracking status.
+ /// Directories and special files are rejected; symlinks show the link target.
+ pub fn diff_untracked_path(root: impl AsRef<Path>, relative_path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
+     let relative_path = relative_path.as_ref();
+     validate_path(relative_path)?;
+     let mut path = root.as_ref().to_path_buf();
+     for component in relative_path.parent().unwrap().components() {
+         path.push(component);
+         if !path.symlink_metadata()?.is_dir() {
+             return Err(io::Error::new(io::ErrorKind::InvalidInput, "expected a directory, not a symlink or file"));
+         }
+     }
+     path.push(relative_path.file_name().unwrap());
+     let kind = path.symlink_metadata()?.file_type();
+     if !kind.is_file() && !kind.is_symlink() {
+         return Err(io::Error::new(io::ErrorKind::InvalidInput, "expected a file or symlink"));
+     }
+ 
+     let mut command = diff_command(root.as_ref());
+     // A bare "-" reads stdin. Exit 1 means Git found differences.
+     command.args(["--no-index", "--", "/dev/null"]).arg(Path::new(".").join(relative_path));
+     output_with_status(&mut command, "diff --no-index", |exit| exit.success() || exit.code() == Some(1))
+ }
+ 
+ fn validate_path(relative_path: &Path) -> io::Result<()> {
     if relative_path.as_os_str().is_empty()
         || !relative_path.components().all(|part| matches!(part, std::path::Component::Normal(_)))
     {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "diff path must be a nonempty repository-relative path"));
     }
-    run_diff(path.as_ref(), kind, Some(relative_path))
-}
-
-fn run_diff(path: &Path, kind: DiffKind, relative_path: Option<&Path>) -> io::Result<Vec<u8>> {
+     Ok(())
+ }
+ 
+ fn diff_command(path: &Path) -> Command {
     let mut command = Command::new("git");
     command.arg("-C").arg(path)
         .args(["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative"])
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0");
+     command
+ }
+ 
+ fn run_diff(path: &Path, kind: DiffKind, relative_path: Option<&Path>) -> io::Result<Vec<u8>> {
+     let mut command = diff_command(path);
     if kind == DiffKind::Staged { command.arg("--cached"); }
     if let Some(relative_path) = relative_path {
         let mut pathspec = std::ffi::OsString::from(":(top,literal)");
