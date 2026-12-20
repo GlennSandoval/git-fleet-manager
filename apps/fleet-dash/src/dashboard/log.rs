@@ -4,7 +4,7 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use fleet_core::{Commit, Head, recent_commits};
+use fleet_core::{Commit, Head, Stash, recent_commits, stashes};
 use fleet_watch::MonitoredRepository;
 use ratatui::{
     Frame,
@@ -18,11 +18,28 @@ use ratatui::{
 pub(super) struct Log {
     path: PathBuf,
     head: String,
-    worker: Option<JoinHandle<io::Result<Vec<Commit>>>>,
-    commits: Option<io::Result<Vec<Commit>>>,
+    showing_stashes: bool,
+    worker: Option<JoinHandle<io::Result<Entries>>>,
+    entries: Option<io::Result<Entries>>,
+}
+
+enum Entries {
+    Commits(Vec<Commit>),
+    Stashes(Vec<Stash>),
 }
 
 impl Log {
+    pub(super) fn switch_tab(&mut self) {
+        self.showing_stashes = !self.showing_stashes;
+        self.path.clear();
+    }
+
+    pub(super) fn invalidate_stashes(&mut self) {
+        if self.showing_stashes {
+            self.path.clear();
+        }
+    }
+
     pub(super) fn pending(&self) -> bool {
         self.worker.is_some()
     }
@@ -30,7 +47,7 @@ impl Log {
     pub(super) fn poll(&mut self) {
         if self.worker.as_ref().is_some_and(JoinHandle::is_finished) {
             let worker = self.worker.take().unwrap();
-            self.commits = Some(
+            self.entries = Some(
                 worker
                     .join()
                     .unwrap_or_else(|_| Err(io::Error::other("Log worker failed"))),
@@ -38,16 +55,40 @@ impl Log {
         }
     }
 
-    pub(super) fn draw(&mut self, frame: &mut Frame, area: Rect, repo: &MonitoredRepository) {
-        let block = super::panel(" Log ", false).title_bottom(
-            Line::from(repo.path.to_string_lossy())
-                .dark_gray()
-                .right_aligned(),
-        );
+    pub(super) fn draw(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        repo: &MonitoredRepository,
+        focused: bool,
+    ) {
+        let tab = |name: &'static str, active| {
+            if active {
+                name.light_cyan().bold().underlined()
+            } else {
+                name.dark_gray()
+            }
+        };
+        let block = super::panel(" [3] ", focused)
+            .title(Line::from(vec![
+                tab(" Log ", !self.showing_stashes),
+                "│".dark_gray(),
+                tab(" Stash ", self.showing_stashes),
+            ]))
+            .title_bottom(
+                Line::from(repo.path.to_string_lossy())
+                    .dark_gray()
+                    .right_aligned(),
+            );
         let body = block.inner(area);
         frame.render_widget(block, area);
+        if repo.stale {
+            return frame.render_widget("Repository data is stale".red(), body);
+        }
+        if self.showing_stashes {
+            return self.draw_stashes(frame, body, repo);
+        }
         let latest = match &repo.summary.latest_commit {
-            _ if repo.stale => return frame.render_widget("Repository data is stale".red(), body),
             Ok(None) => return frame.render_widget("No commits yet".dark_gray(), body),
             Err(_) => return frame.render_widget("Commit unavailable".red(), body),
             Ok(Some(commit)) => commit,
@@ -57,13 +98,17 @@ impl Log {
         if self.worker.is_none() && (self.path != repo.path || self.head != latest.id) {
             self.path.clone_from(&repo.path);
             self.head.clone_from(&latest.id);
-            self.commits = None;
+            self.entries = None;
             let path = self.path.clone();
-            self.worker = Some(thread::spawn(move || recent_commits(path, 100)));
+            self.worker = Some(thread::spawn(move || {
+                recent_commits(path, 100).map(Entries::Commits)
+            }));
         }
         let mut lines = vec![commit_line(latest, Some(repo))];
-        match &self.commits {
-            Some(Ok(commits)) if commits.first().is_some_and(|c| c.id == latest.id) => {
+        match &self.entries {
+            Some(Ok(Entries::Commits(commits)))
+                if commits.first().is_some_and(|c| c.id == latest.id) =>
+            {
                 lines.extend(
                     commits
                         .iter()
@@ -76,6 +121,43 @@ impl Log {
             _ => {}
         }
         frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body);
+    }
+
+    fn draw_stashes(&mut self, frame: &mut Frame, body: Rect, repo: &MonitoredRepository) {
+        match repo.summary.stash_count {
+            Ok(0) => return frame.render_widget("No stashes".dark_gray(), body),
+            Err(_) => return frame.render_widget("Stash unavailable".red(), body),
+            Ok(_) => {}
+        }
+        if self.worker.is_none() && self.path != repo.path {
+            self.path.clone_from(&repo.path);
+            self.entries = None;
+            let path = self.path.clone();
+            self.worker = Some(thread::spawn(move || stashes(path).map(Entries::Stashes)));
+        }
+        match &self.entries {
+            Some(Ok(Entries::Stashes(items))) if items.is_empty() => {
+                frame.render_widget("No stashes".dark_gray(), body);
+            }
+            Some(Ok(Entries::Stashes(items))) => {
+                let lines = items
+                    .iter()
+                    .take(usize::from(body.height))
+                    .map(|item| {
+                        Line::from(vec![
+                            item.selector.as_str().cyan().bold(),
+                            "  ".into(),
+                            item.message.as_str().into(),
+                        ])
+                    })
+                    .collect::<Vec<_>>();
+                frame.render_widget(Paragraph::new(lines), body);
+            }
+            Some(Err(error)) => {
+                frame.render_widget(format!("Stash unavailable: {error}").red(), body);
+            }
+            _ => frame.render_widget("Loading stashes…".dark_gray(), body),
+        }
     }
 }
 

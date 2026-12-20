@@ -299,7 +299,7 @@ fn one_visible_file_is_scrollable_and_widening_restores_the_full_list() {
 }
 
 #[test]
-fn tab_wraps_after_files_unless_a_diff_is_open() {
+fn tab_wraps_after_files_when_history_is_hidden() {
     let mut app = Dashboard::default();
     assert!(!app.key(KeyCode::Tab));
     app.update(MonitorSnapshot {
@@ -324,6 +324,42 @@ fn tab_wraps_after_files_unless_a_diff_is_open() {
 }
 
 #[test]
+fn history_tabs_follow_focus_and_leave_files_selected() {
+    let mut app = Dashboard::default();
+    app.update(MonitorSnapshot {
+        repositories: vec![repo(
+            "api",
+            Status {
+                untracked: vec!["first".into(), "last".into()],
+                ..Default::default()
+            },
+        )],
+        ..Default::default()
+    });
+    let view = screen(&mut app, 100, 24);
+    assert_eq!(view.matches("Stash").count(), 1);
+    assert!(view.lines().next().unwrap().contains("Log │ Stash"));
+    assert!(!view.contains("No stashes"));
+    app.key(KeyCode::Tab);
+    app.key(KeyCode::Char(']'));
+    app.key(KeyCode::Tab);
+    app.key(KeyCode::Char(']'));
+    let view = screen(&mut app, 100, 24);
+    assert!(view.contains("No stashes") && view.contains("› untracked  last"));
+    app.key(KeyCode::Char('['));
+    assert!(!screen(&mut app, 100, 24).contains("No stashes"));
+    app.key(KeyCode::Char('['));
+    assert!(screen(&mut app, 100, 24).contains("No stashes"));
+    app.key(KeyCode::Tab);
+    assert!(app.active_list == ListPane::Repositories);
+    app.key(KeyCode::Char('3'));
+    screen(&mut app, 40, 12);
+    assert!(!app.key(KeyCode::Char('3')));
+    app.key(KeyCode::Char('['));
+    assert!(screen(&mut app, 40, 12).contains("› untracked  first"));
+}
+
+#[test]
 fn numbered_lists_route_movement_and_keep_their_selection_across_resizes() {
     let mut app = Dashboard::default();
     app.update(MonitorSnapshot {
@@ -344,7 +380,7 @@ fn numbered_lists_route_movement_and_keep_their_selection_across_resizes() {
         view.contains("[1] Repositories") && view.contains("[2] Files"),
         "{view}"
     );
-    assert!(!view.contains("[3]") && !app.key(KeyCode::Char('3')));
+    assert!(view.contains("[3]") && app.key(KeyCode::Char('3')));
     app.key(KeyCode::Char('2'));
     app.key(KeyCode::Down);
     let view = screen(&mut app, 34, 8);

@@ -26,16 +26,18 @@ there is no upstream. Stale rows may show older data and do not count towards
 the dirty total.
 
 Click a repository row to select it. In a wide terminal, the left column shows
-the fleet and the selected repository's status, files, latest commit and stash
-count. The Log pane on the right shows recent commits for that repository.
+the fleet and the selected repository's status, files and latest commit.
+The right pane has two tabs: Log shows recent commits and Stash lists the
+selected repository's stashes, newest first.
 Use the mouse wheel over the repository list to change the selection or over
 the files to select a changed file.
 
-Press Tab to cycle through Repositories, Files and the Diff when open.
-Press `1`, `2` or `3` to jump directly to those panes. The green border
-marks the focused pane. Use `j`/`k` or the down and up arrows to move
-in that pane. Switching focus leaves the diff open. Use `[`/`]` to select a
-file from any pane.
+Press Tab to cycle through visible panes, or press `1` for Repositories,
+`2` for Files or `3` for Log/Stash or an open Diff. The green border marks
+the focused pane. With Log/Stash focused, press `[` or `]` to switch tabs.
+In other panes, these keys select the previous or next file. Use `j`/`k` or
+the down and up arrows to move through repositories or files. Switching
+focus leaves the diff open.
 
 Click a file or press Enter to open its diff in place of the log. In a narrow
 or short terminal, the diff opens below the dashboard instead. Use `[`/`]`
@@ -45,7 +47,8 @@ can appear in both groups. Deleted files show removed lines, and untracked
 files show additions without staging them. Git may show a summary for binary
 files. Scroll with the wheel, or focus the diff and use `j`/`k` or Page Up/Page
 Down. Use the left and right arrows to pan across long lines. Press Esc to
-close the diff. With no diff open, Esc returns from Files to Repositories.
+close the diff. With no diff open, Esc returns to Repositories from Files
+or Log/Stash.
 
 The dashboard watches for changes and rescans every 30 seconds. Press `r` to
 request a scan or `q` to quit.

@@ -23,6 +23,7 @@ pub(super) struct Dashboard {
     files: FileList,
     diff: Option<DiffView>,
     log: log::Log,
+    history_visible: bool,
     clicked_row: Option<usize>,
     mouse_areas: MouseAreas,
 }
@@ -34,6 +35,7 @@ enum ListPane {
     #[default]
     Repositories,
     Files,
+    History,
 }
 
 #[derive(Default)]
@@ -109,6 +111,7 @@ impl Dashboard {
             self.selected = next;
             let repo = &repos[next];
             if repo.stale || !Arc::ptr_eq(&old.summary, &repo.summary) {
+                self.log.invalidate_stashes();
                 let selected = file_at(old, self.files.selected).and_then(|file| {
                     let status = repo.summary.status.as_ref().ok()?;
                     files(status).enumerate().find(|(_, item)| *item == file)
@@ -127,6 +130,7 @@ impl Dashboard {
             self.diff = None;
             self.active_list = ListPane::Repositories;
             self.clicked_row = None;
+            self.log.invalidate_stashes();
             self.selected = self.selected.min(repos.len().saturating_sub(1));
         }
         self.snapshot = snapshot;
@@ -150,6 +154,7 @@ impl Dashboard {
         if next != self.selected {
             self.selected = next;
             self.clicked_row = clicked_row;
+            self.log.invalidate_stashes();
             self.files = FileList::default();
             self.diff = None;
         }
@@ -176,6 +181,9 @@ impl Dashboard {
             let mut diff = DiffView::default();
             diff.focused = focused;
             diff.load(&repo.path, kind, path);
+            if self.active_list == ListPane::History {
+                self.active_list = ListPane::Files;
+            }
             self.diff = Some(diff);
         }
     }
@@ -192,15 +200,24 @@ impl Dashboard {
                 self.focus_list(ListPane::Files);
             }
             (KeyCode::Tab, Some(diff)) => diff.focused = true,
+            (KeyCode::Tab, None) if self.active_list == ListPane::Files && self.history_visible => {
+                self.focus_list(ListPane::History);
+            }
             (KeyCode::Tab, None) => self.focus_list(ListPane::Repositories),
             (KeyCode::Char('1'), _) => self.focus_list(ListPane::Repositories),
             (KeyCode::Char('2'), _) if !self.snapshot.repositories.is_empty() => {
                 self.focus_list(ListPane::Files);
             }
             (KeyCode::Char('3') | KeyCode::Enter, Some(diff)) => diff.focused = true,
+            (KeyCode::Char('3'), None) if self.history_visible => {
+                self.focus_list(ListPane::History);
+            }
+            (KeyCode::Char('[' | ']'), None) if self.active_list == ListPane::History => {
+                self.log.switch_tab();
+            }
             (KeyCode::Enter, None) => self.open_diff(true),
             (KeyCode::Esc, Some(_)) => self.diff = None,
-            (KeyCode::Esc, None) if self.active_list == ListPane::Files => {
+            (KeyCode::Esc, None) if self.active_list != ListPane::Repositories => {
                 self.focus_list(ListPane::Repositories);
             }
             (KeyCode::Char('['), _) => self.scroll_files(-1),
@@ -215,6 +232,7 @@ impl Dashboard {
                 match self.active_list {
                     ListPane::Repositories => self.move_by(delta),
                     ListPane::Files => self.scroll_files(delta),
+                    ListPane::History => return false,
                 }
             }
         }
@@ -259,10 +277,6 @@ impl Dashboard {
         self.files.rows = Rect::default();
         self.log.poll();
         let area = frame.area();
-        if area.width < 34 || area.height < 8 {
-            frame.render_widget("q quit | Need 34x8", area);
-            return;
-        }
         let repos = &self.snapshot.repositories;
         let (mut dirty, mut stale, mut max_files) = (0, 0, 0);
         for repo in repos {
@@ -287,6 +301,16 @@ impl Dashboard {
                     .as_ref()
                     .map(|e| format!("Watch error: {e}"))
             });
+        self.history_visible = !repos.is_empty()
+            && area.width >= 80
+            && area.height >= 15 + u16::from(warning.is_some());
+        if !self.history_visible && self.active_list == ListPane::History {
+            self.active_list = ListPane::Repositories;
+        }
+        if area.width < 34 || area.height < 8 {
+            frame.render_widget("q quit | Need 34x8", area);
+            return;
+        }
         let [alert, body, footer] = Layout::vertical([
             Constraint::Length(u16::from(warning.is_some())),
             Constraint::Min(0),
@@ -307,6 +331,8 @@ impl Dashboard {
             " Tab focus  j/k move  [] file  Enter diff  Esc close"
         } else if self.diff.is_some() {
             "Tab focus j/k move [] file Esc"
+        } else if self.active_list == ListPane::History {
+            " Tab focus  [/] switch tab  Esc repositories  r refresh  q quit"
         } else if area.width >= 72 {
             " Tab focus  j/k move  [/] file  Enter or click: diff  r refresh  q quit"
         } else if area.width >= 50 {
@@ -344,17 +370,16 @@ impl Dashboard {
         let files_focused = !diff_focused && self.active_list == ListPane::Files;
         let repositories = panel(" [1] Repositories ", repos_focused);
         let file_panel = panel(FILES_TITLE, files_focused);
-        let (list, details, diff_area) = if body.width >= 80 && body.height >= 14 {
+        let (list, details, diff_area) = if self.history_visible {
             let [sidebar, main] = Layout::horizontal([
                 Constraint::Length((body.width / 3).max(36)),
                 Constraint::Min(0),
             ])
             .spacing(1)
             .areas(body);
-            let [status, files, list, commit, stash] =
-                sidebar_areas(sidebar, max_files, repos.len());
+            let [status, files, list, commit] = sidebar_areas(sidebar, max_files, repos.len());
             draw_status(frame, status, repo);
-            draw_commit(frame, commit, stash, repo);
+            draw_commit(frame, commit, repo);
             draw_files(frame, files, repo, &mut self.files, file_panel);
             let block = repositories.title_bottom(counts).title_bottom(
                 Line::from(format!(" {} of {} ", self.selected + 1, repos.len())).right_aligned(),
@@ -362,7 +387,8 @@ impl Dashboard {
             let rows = block.inner(list);
             frame.render_widget(block, list);
             if self.diff.is_none() {
-                self.log.draw(frame, main, repo);
+                self.log
+                    .draw(frame, main, repo, self.active_list == ListPane::History);
             }
             (rows, files, main)
         } else {
@@ -436,10 +462,9 @@ fn file_count(status: &Status) -> usize {
     status.staged.len() + status.unstaged.len() + status.untracked.len()
 }
 
-fn sidebar_areas(area: Rect, max_files: usize, repos: usize) -> [Rect; 5] {
-    let stash = if area.height >= 18 { 3 } else { 0 };
+fn sidebar_areas(area: Rect, max_files: usize, repos: usize) -> [Rect; 4] {
     // Size Files for the fleet so selecting a different repo does not move the rows.
-    let extra = usize::from(area.height - 12 - stash);
+    let extra = usize::from(area.height - 12);
     let spare = extra.saturating_sub(repos.saturating_sub(1));
     let files = max_files.saturating_sub(1).min(spare.max(extra / 2)) as u16;
     Layout::vertical([
@@ -447,7 +472,6 @@ fn sidebar_areas(area: Rect, max_files: usize, repos: usize) -> [Rect; 5] {
         Constraint::Length(3 + files),
         Constraint::Min(3),
         Constraint::Length(3),
-        Constraint::Length(stash),
     ])
     .areas(area)
 }
@@ -554,7 +578,7 @@ fn draw_status(frame: &mut Frame, area: Rect, repo: &MonitoredRepository) {
     frame.render_widget(Paragraph::new(line).block(block), area);
 }
 
-fn draw_commit(frame: &mut Frame, area: Rect, stash: Rect, repo: &MonitoredRepository) {
+fn draw_commit(frame: &mut Frame, area: Rect, repo: &MonitoredRepository) {
     let line = match &repo.summary.latest_commit {
         Ok(Some(c)) => Line::from(vec![
             format!("{:.8} ", c.id).green(),
@@ -563,18 +587,7 @@ fn draw_commit(frame: &mut Frame, area: Rect, stash: Rect, repo: &MonitoredRepos
         Ok(None) => Line::from("No commits yet").dark_gray(),
         Err(_) => Line::from("Commit unavailable").red(),
     };
-    let count = match repo.summary.stash_count {
-        Ok(0) => "No stashes".dark_gray(),
-        Ok(1) => "1 stash".cyan(),
-        Ok(n) => format!("{n} stashes").cyan(),
-        Err(_) => "Stash unavailable".red(),
-    };
-    let mut block = panel(" Latest commit ", false);
-    if stash.is_empty() {
-        block = block.title_bottom(Line::from(count).right_aligned());
-    } else {
-        frame.render_widget(Paragraph::new(count).block(panel(" Stash ", false)), stash);
-    }
+    let block = panel(" Latest commit ", false);
     frame.render_widget(Paragraph::new(line).block(block), area);
 }
 
