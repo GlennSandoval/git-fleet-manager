@@ -195,6 +195,7 @@ fn stale_data_is_not_counted_as_current_or_presented_as_clean() {
         errors: vec!["unreadable directory".into()],
         ..Default::default()
     });
+    app.move_by(1);
     let view = screen(&mut app, 60, 12);
     assert!(view.contains("0 dirty 1 stale"));
     assert!(view.contains("Incomplete scan: unreadable directory"));
@@ -204,7 +205,7 @@ fn stale_data_is_not_counted_as_current_or_presented_as_clean() {
 }
 
 #[test]
-fn refresh_follows_the_selected_repository_when_priorities_change() {
+fn refresh_keeps_repository_order_and_selection_when_status_changes() {
     let mut app = Dashboard::default();
     let mut api = repo("api", Status::default());
     let summary = Arc::get_mut(&mut api.summary).unwrap();
@@ -220,6 +221,11 @@ fn refresh_follows_the_selected_repository_when_priorities_change() {
         author_email: "a@example.org".into(),
         author_time: 0,
     }));
+    app.update(MonitorSnapshot {
+        repositories: vec![api.clone(), repo("web", Status::default())],
+        ..Default::default()
+    });
+    app.move_by(1);
     let web = repo(
         "web",
         Status {
@@ -233,8 +239,8 @@ fn refresh_follows_the_selected_repository_when_priorities_change() {
         ..Default::default()
     });
     let view = screen(&mut app, 100, 18);
+    assert!(view.find("  api ↑").unwrap() < view.find("› web").unwrap(), "{view}");
     for text in [
-        "› web",
         "↑3 ↓2",
         "Fix parser",
         "1 staged  1 unstaged  1 untracked",
@@ -243,7 +249,7 @@ fn refresh_follows_the_selected_repository_when_priorities_change() {
         assert!(view.contains(text), "{view}");
     }
     assert_eq!(view.matches("app.rs").count(), 2);
-    app.move_by(1);
+    app.move_by(-1);
     app.update(MonitorSnapshot {
         repositories: vec![api, repo("web", Status::default())],
         ..Default::default()

@@ -85,11 +85,9 @@ struct MouseAreas {
     diff: Rect,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum State {
     Stale,
     Dirty,
-    OutOfSync,
     Clean,
 }
 
@@ -98,18 +96,14 @@ fn state(repo: &MonitoredRepository) -> State {
         Err(_) => State::Stale,
         _ if repo.stale => State::Stale,
         Ok(status) if !status.is_clean() => State::Dirty,
-        _ => match &repo.summary.upstream {
-            Ok(Some(up)) if up.ahead != 0 || up.behind != 0 => State::OutOfSync,
-            _ => State::Clean,
-        },
+        _ => State::Clean,
     }
 }
 
 impl Dashboard {
-    pub(super) fn update(&mut self, mut snapshot: MonitorSnapshot) {
+    pub(super) fn update(&mut self, snapshot: MonitorSnapshot) {
         let previous = self.snapshot.repositories.get(self.selected);
-        let repos = &mut snapshot.repositories;
-        repos.sort_by_key(state);
+        let repos = &snapshot.repositories;
         let next = previous.and_then(|old| repos.iter().position(|repo| repo.id == old.id));
         if let (Some(old), Some(next)) = (previous, next) {
             self.selected = next;
@@ -503,7 +497,7 @@ fn draw_repository(
     let tree = match state(repo) {
         State::Stale => "stale".red(),
         State::Dirty => "dirty".yellow(),
-        State::OutOfSync | State::Clean => "clean".green(),
+        State::Clean => "clean".green(),
     };
     frame.render_widget(Line::from(tree).right_aligned(), area);
     let details = Rect::new(
