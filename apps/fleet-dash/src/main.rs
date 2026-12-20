@@ -1,3 +1,4 @@
+mod config;
 mod dashboard;
 
 use std::{
@@ -74,17 +75,17 @@ fn main() -> io::Result<()> {
             },
         })
         .collect();
+    let config = config::load()?;
     let workers = thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
     eprintln!("fleet-dash: scanning repositories...");
     let monitor = Monitor::start(roots, workers, Duration::from_secs(30))?;
-    let result = run(&monitor, multiple);
+    let result = run(&monitor, multiple, Dashboard::new(config));
     result
         .and(execute!(io::stdout(), DisableMouseCapture))
         .and(ratatui::try_restore())
 }
 
-fn run(monitor: &Monitor, multiple: bool) -> io::Result<()> {
-    let mut app = Dashboard::new();
+fn run(monitor: &Monitor, multiple: bool, mut app: Dashboard) -> io::Result<()> {
     let mut terminal = ratatui::try_init()?;
     let restore = panic::take_hook();
     panic::set_hook(Box::new(move |info| {

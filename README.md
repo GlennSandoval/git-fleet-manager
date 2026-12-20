@@ -50,9 +50,19 @@ Down. Use the left and right arrows to pan across long lines. Press Esc to
 close the diff. With no diff open, Esc returns to Repositories from Files
 or Log/Stash.
 
-At startup, `fleet-dash` checks whether `difft -V` identifies Difftastic on
-your `PATH`. If so, it shows inline Difftastic diffs. Otherwise, or if
-Difftastic fails, it shows Git's standard diff.
+By default, `fleet-dash` checks whether `difft -V` identifies Difftastic on
+your `PATH` at startup. If so, it shows inline Difftastic diffs. Otherwise,
+or if Difftastic fails, it shows Git's standard diff.
+
+To skip the check and always use Git's diff, add this line to
+`~/.config/fleet-dash/config.toml` and restart `fleet-dash`:
+
+```toml
+difftastic = false
+```
+
+Set `difftastic = true` or omit the setting to restore automatic detection.
+The file is optional. Invalid settings stop startup with an error.
 
 The dashboard watches for changes and rescans every 30 seconds. Press `r` to
 request a scan or `q` to quit.

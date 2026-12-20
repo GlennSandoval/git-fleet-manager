@@ -105,9 +105,9 @@ fn state(repo: &MonitoredRepository) -> State {
 }
 
 impl Dashboard {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(config: crate::config::Config) -> Self {
         Self {
-            difftastic: diff::has_difftastic(),
+            difftastic: config.difftastic && diff::has_difftastic(),
             ..Self::default()
         }
     }
