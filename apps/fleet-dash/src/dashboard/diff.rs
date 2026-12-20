@@ -1,37 +1,65 @@
 use std::{
     io,
     path::Path,
+    process::Command,
     thread::{self, JoinHandle},
 };
 
 use crossterm::event::KeyCode;
-use fleet_core::{DiffKind, diff_path, diff_untracked_path};
+use fleet_core::{DiffKind, diff_path, diff_untracked_path, external_diff_path};
 use ratatui::{
     Frame,
     layout::Rect,
-    style::Stylize,
-    text::Line,
+    style::{Color, Style, Stylize},
+    text::{Line, Span},
     widgets::{Borders, Paragraph, Wrap},
 };
 
 use super::FileKind;
 
+pub(super) fn has_difftastic() -> bool {
+    Command::new("difft").arg("-V").output().is_ok_and(|output| {
+        output.status.success()
+            && String::from_utf8_lossy(&output.stdout)
+                .split_whitespace()
+                .next()
+                .is_some_and(|name| name.eq_ignore_ascii_case("difftastic"))
+    })
+}
+
 struct Patch {
+    difftastic: bool,
     text: String,
     lines: usize,
 }
 
 impl Patch {
-    fn read(root: &Path, kind: FileKind, path: &Path) -> io::Result<Self> {
-        let bytes = match kind {
-            FileKind::Staged => diff_path(root, DiffKind::Staged, path),
-            FileKind::Unstaged => diff_path(root, DiffKind::Unstaged, path),
-            FileKind::Untracked => diff_untracked_path(root, path),
-        }?;
+    fn read(root: &Path, kind: FileKind, path: &Path, difftastic: bool) -> io::Result<Self> {
+        let kind = match kind {
+            FileKind::Staged => Some(DiffKind::Staged),
+            FileKind::Unstaged => Some(DiffKind::Unstaged),
+            FileKind::Untracked => None,
+        };
+        let git = || match kind {
+            Some(kind) => diff_path(root, kind, path),
+            None => diff_untracked_path(root, path),
+        };
+        let rendered = difftastic
+            .then(|| external_diff_path(root, kind, path, "difft --display inline --color always"))
+            .and_then(Result::ok);
+        let difftastic = rendered.is_some();
+        let bytes = match rendered {
+            Some(bytes) => bytes,
+            None => git()?,
+        };
         let text = String::from_utf8(bytes)
             .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
         let lines = text.lines().count();
-        Ok(Self { text, lines })
+        Ok(Self {
+            difftastic,
+            text,
+            lines,
+        })
     }
 }
 
@@ -46,10 +74,12 @@ pub(super) struct DiffView {
 }
 
 impl DiffView {
-    pub(super) fn load(&mut self, root: &Path, kind: FileKind, path: &Path) {
+    pub(super) fn load(&mut self, root: &Path, kind: FileKind, path: &Path, difftastic: bool) {
         let root = root.to_owned();
         let path = path.to_owned();
-        self.worker = Some(thread::spawn(move || Patch::read(&root, kind, &path)));
+        self.worker = Some(thread::spawn(move || {
+            Patch::read(&root, kind, &path, difftastic)
+        }));
     }
 
     pub(super) fn pending(&self) -> bool {
@@ -118,7 +148,11 @@ impl DiffView {
                     .lines()
                     .skip(self.top)
                     .take(height)
-                    .map(diff_line)
+                    .map(if patch.difftastic {
+                        difft_line
+                    } else {
+                        diff_line
+                    })
                     .collect();
                 if self.left > 0 {
                     let width = lines.iter().map(Line::width).max().unwrap_or_default();
@@ -131,8 +165,56 @@ impl DiffView {
     }
 }
 
-fn diff_line(text: &str) -> Line<'_> {
-    let line = if text.contains(char::is_control) {
+fn difft_line(mut text: &str) -> Line<'_> {
+    let mut line = Line::default();
+    let mut style = Style::default();
+    while let Some((before, rest)) = text.split_once("\x1b[") {
+        if !before.is_empty() {
+            line.push_span(clean_span(before).style(style));
+        }
+        let end = rest.trim_start_matches(|c: char| c.is_ascii_digit() || c == ';');
+        let Some(after) = end.strip_prefix('m') else {
+            line.push_span("\\u{1b}[");
+            text = rest;
+            continue;
+        };
+        for code in rest[..rest.len() - end.len()].split(';') {
+            style = match code {
+                "" | "0" => Style::default(),
+                "1" => style.bold(),
+                "2" => style.dim(),
+                "3" => style.italic(),
+                "4" => style.underlined(),
+                "22" => style.not_bold().not_dim(),
+                "23" => style.not_italic(),
+                "24" => style.not_underlined(),
+                "39" => style.fg(Color::Reset),
+                _ => match code.parse::<u8>() {
+                    Ok(n @ 30..=37) => style.fg(Color::Indexed(n - 30)),
+                    Ok(n @ 90..=97) => style.fg(Color::Indexed(n - 90 + 8)),
+                    _ => style,
+                },
+            };
+        }
+        text = after;
+    }
+    if !text.is_empty() {
+        line.push_span(clean_span(text).style(style));
+    }
+    line
+}
+
+#[test]
+fn difftastic_colours_reset_and_other_controls_stay_visible() {
+    let line = difft_line("\x1b[91;1mold\x1b[0m → \x1b[92mnew\x1b[2J");
+    assert_eq!(line.to_string(), "old → new\\u{1b}[2J");
+    assert_eq!(line.spans[0].style, Style::new().fg(Color::Indexed(9)).bold());
+    assert_eq!(line.spans[1].style, Style::default());
+    assert_eq!(line.spans[2].style.fg, Some(Color::Indexed(10)));
+}
+
+fn clean_span(text: &str) -> Span<'_> {
+    if text.contains(char::is_control) {
         let mut clean = String::with_capacity(text.len());
         for c in text.chars() {
             match c {
@@ -141,10 +223,14 @@ fn diff_line(text: &str) -> Line<'_> {
                 c => clean.push(c),
             }
         }
-        Line::from(clean)
+        Span::from(clean)
     } else {
-        Line::from(text)
-    };
+        Span::from(text)
+    }
+}
+
+fn diff_line(text: &str) -> Line<'_> {
+    let line = Line::from(clean_span(text));
     if text.starts_with('+') {
         line.green()
     } else if text.starts_with('-') {

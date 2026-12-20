@@ -84,6 +84,7 @@ fn main() -> io::Result<()> {
 }
 
 fn run(monitor: &Monitor, multiple: bool) -> io::Result<()> {
+    let mut app = Dashboard::new();
     let mut terminal = ratatui::try_init()?;
     let restore = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
@@ -91,7 +92,6 @@ fn run(monitor: &Monitor, multiple: bool) -> io::Result<()> {
         restore(info);
     }));
     execute!(io::stdout(), EnableMouseCapture)?;
-    let mut app = Dashboard::default();
     let mut next = Instant::now();
     loop {
         if Instant::now() >= next {

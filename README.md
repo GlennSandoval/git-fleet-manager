@@ -50,6 +50,10 @@ Down. Use the left and right arrows to pan across long lines. Press Esc to
 close the diff. With no diff open, Esc returns to Repositories from Files
 or Log/Stash.
 
+At startup, `fleet-dash` checks whether `difft -V` identifies Difftastic on
+your `PATH`. If so, it shows inline Difftastic diffs. Otherwise, or if
+Difftastic fails, it shows Git's standard diff.
+
 The dashboard watches for changes and rescans every 30 seconds. Press `r` to
 request a scan or `q` to quit.
 

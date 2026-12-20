@@ -20,7 +20,7 @@ pub enum DiffKind {
 /// commands are disabled. Binary files may be represented by a summary rather
 /// than a patch. Failed or oversized queries return an error.
 pub fn diff(path: impl AsRef<Path>, kind: DiffKind) -> io::Result<Vec<u8>> {
-    run_diff(path.as_ref(), kind, None)
+    run_diff(diff_command(path.as_ref()), kind, None)
 }
 
 /// Read a staged or unstaged patch for one repository-relative path.
@@ -31,7 +31,7 @@ pub fn diff(path: impl AsRef<Path>, kind: DiffKind) -> io::Result<Vec<u8>> {
 pub fn diff_path(path: impl AsRef<Path>, kind: DiffKind, relative_path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
     let relative_path = relative_path.as_ref();
      validate_path(relative_path)?;
-     run_diff(path.as_ref(), kind, Some(relative_path))
+     run_diff(diff_command(path.as_ref()), kind, Some(relative_path))
  }
  
  /// Show one working-tree file as an addition against `/dev/null`, without
@@ -39,9 +39,27 @@ pub fn diff_path(path: impl AsRef<Path>, kind: DiffKind, relative_path: impl AsR
  /// [`crate::Status::untracked`]. This does not recheck tracking status.
  /// Directories and special files are rejected; symlinks show the link target.
  pub fn diff_untracked_path(root: impl AsRef<Path>, relative_path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
-     let relative_path = relative_path.as_ref();
+     untracked_diff(root.as_ref(), relative_path.as_ref(), diff_command(root.as_ref()))
+ }
+
+/// Render a single path with a trusted Git external diff command.
+/// Pass `None` for an untracked file. Git may interpret `renderer` with a
+/// shell, so never build it from repository content or file names.
+pub fn external_diff_path(root: &Path, kind: Option<DiffKind>, path: &Path, renderer: &str) -> io::Result<Vec<u8>> {
+    let mut command = diff_command(root);
+    command.arg("--ext-diff").env("GIT_EXTERNAL_DIFF", renderer);
+    match kind {
+        Some(kind) => {
+            validate_path(path)?;
+            run_diff(command, kind, Some(path))
+        }
+        None => untracked_diff(root, path, command),
+    }
+}
+
+fn untracked_diff(root: &Path, relative_path: &Path, mut command: Command) -> io::Result<Vec<u8>> {
      validate_path(relative_path)?;
-     let mut path = root.as_ref().to_path_buf();
+     let mut path = root.to_path_buf();
      for component in relative_path.parent().unwrap().components() {
          path.push(component);
          if !path.symlink_metadata()?.is_dir() {
@@ -54,7 +72,6 @@ pub fn diff_path(path: impl AsRef<Path>, kind: DiffKind, relative_path: impl AsR
          return Err(io::Error::new(io::ErrorKind::InvalidInput, "expected a file or symlink"));
      }
  
-     let mut command = diff_command(root.as_ref());
      // A bare "-" reads stdin. Exit 1 means Git found differences.
      command.args(["--no-index", "--", "/dev/null"]).arg(Path::new(".").join(relative_path));
      output_with_status(&mut command, "diff --no-index", |exit| exit.success() || exit.code() == Some(1))
@@ -78,8 +95,7 @@ pub fn diff_path(path: impl AsRef<Path>, kind: DiffKind, relative_path: impl AsR
      command
  }
  
- fn run_diff(path: &Path, kind: DiffKind, relative_path: Option<&Path>) -> io::Result<Vec<u8>> {
-     let mut command = diff_command(path);
+ fn run_diff(mut command: Command, kind: DiffKind, relative_path: Option<&Path>) -> io::Result<Vec<u8>> {
     if kind == DiffKind::Staged { command.arg("--cached"); }
     if let Some(relative_path) = relative_path {
         let mut pathspec = std::ffi::OsString::from(":(top,literal)");

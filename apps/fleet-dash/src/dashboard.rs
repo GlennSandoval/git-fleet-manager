@@ -22,6 +22,7 @@ pub(super) struct Dashboard {
     active_list: ListPane,
     files: FileList,
     diff: Option<DiffView>,
+    difftastic: bool,
     log: log::Log,
     history_visible: bool,
     clicked_row: Option<usize>,
@@ -104,6 +105,13 @@ fn state(repo: &MonitoredRepository) -> State {
 }
 
 impl Dashboard {
+    pub(super) fn new() -> Self {
+        Self {
+            difftastic: diff::has_difftastic(),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn update(&mut self, snapshot: MonitorSnapshot) {
         let previous = self.snapshot.repositories.get(self.selected);
         let repos = &snapshot.repositories;
@@ -120,7 +128,7 @@ impl Dashboard {
                 if let Some((index, (kind, path))) = selected.filter(|_| !repo.stale) {
                     self.files.selected = index;
                     if let Some(diff) = &mut self.diff {
-                        diff.load(&repo.path, kind, path);
+                        diff.load(&repo.path, kind, path, self.difftastic);
                     }
                 } else {
                     self.diff = None;
@@ -181,7 +189,7 @@ impl Dashboard {
         if let Some((kind, path)) = file_at(repo, self.files.selected) {
             let mut diff = DiffView::default();
             diff.focused = focused;
-            diff.load(&repo.path, kind, path);
+            diff.load(&repo.path, kind, path, self.difftastic);
             if self.active_list == ListPane::History {
                 self.active_list = ListPane::Files;
             }
