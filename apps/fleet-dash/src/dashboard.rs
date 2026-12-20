@@ -522,17 +522,19 @@ fn draw_repository(
         State::Clean => "●".green(),
     };
     frame.render_widget(Line::from(tree).right_aligned(), area);
-    let details = Rect::new(
+    let mut details = Rect::new(
         label.right() + 1,
         area.y,
         area.right() - label.right() - 3,
         1,
     );
-    let mut info = Line::from(Span::raw(branch(repo)).cyan());
     if !matches!(repo.summary.upstream, Ok(None)) {
-        info.push_span(" ");
-        info.push_span(divergence(repo));
+        let upstream = divergence(repo);
+        let width = upstream.width() as u16;
+        frame.render_widget(Line::from(upstream).right_aligned(), details);
+        details.width = details.width.saturating_sub(width + 1);
     }
+    let info = Line::from(vec!["→ ".into(), Span::raw(branch(repo)).cyan()]);
     frame.render_widget(info, details);
 }
 

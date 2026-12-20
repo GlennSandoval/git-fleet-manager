@@ -267,9 +267,10 @@ fn refresh_keeps_repository_order_and_selection_when_status_changes() {
     });
     let view = screen(&mut app, 100, 18);
     assert!(
-        view.find("  api main ↑3 ↓2").unwrap() < view.find("› web").unwrap(),
+        view.find("  api → main").unwrap() < view.find("› web → main").unwrap(),
         "{view}"
     );
+    assert!(view.contains("↑3 ↓2 ●│"), "{view}");
     assert!(!view.contains("Fix parser"), "{view}");
     for text in ["1 staged  1 unstaged  1 untracked", "test.rs"] {
         assert!(view.contains(text), "{view}");
