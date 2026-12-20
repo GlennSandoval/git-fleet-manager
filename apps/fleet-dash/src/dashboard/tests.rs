@@ -90,6 +90,40 @@ fn clicking_a_scrolled_row_accounts_for_warnings_and_keeps_it_under_the_pointer(
 }
 
 #[test]
+fn clicking_between_dirty_and_clean_repositories_keeps_the_sidebar_under_the_pointer() {
+    let mut app = Dashboard::default();
+    app.update(MonitorSnapshot {
+        repositories: vec![
+            repo(
+                "api",
+                Status {
+                    unstaged: (0..10).map(|i| format!("file-{i}").into()).collect(),
+                    ..Default::default()
+                },
+            ),
+            repo("web", Status::default()),
+        ],
+        ..Default::default()
+    });
+    let view = screen(&mut app, 112, 27);
+    let row = view
+        .lines()
+        .position(|line| line.contains("  web "))
+        .unwrap();
+    app.mouse(mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        4,
+        row as u16,
+    ));
+    let view = screen(&mut app, 112, 27);
+    assert!(view.lines().nth(row).unwrap().contains("› web"), "{view}");
+    assert!(
+        view.contains("Working tree clean") && !view.contains("file-0"),
+        "{view}"
+    );
+}
+
+#[test]
 fn wheel_scrolls_only_the_target_pane_and_selection_resets_file_scroll() {
     let mut app = Dashboard::default();
     let status = Status {
@@ -304,40 +338,78 @@ fn opens_the_selected_comparison_and_follows_the_file_across_refreshes() {
     app.update(snapshot());
     app.key(KeyCode::Enter);
     app.diff.as_mut().unwrap().finish();
-    let view = screen(&mut app, 80, 16);
-    assert!(view.contains("+in index") && !view.contains("on disk"), "{view}");
-    app.key(KeyCode::Esc);
-
-    let view = screen(&mut app, 80, 16);
-    let row = view.lines().position(|s| s.contains("unstaged   edited")).unwrap();
-    app.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 15, row as u16));
+    let view = screen(&mut app, 80, 24);
+    let heading = view.lines().next().unwrap();
+    assert!(
+        heading.contains("Status") && heading.contains("Diff"),
+        "{view}"
+    );
+    assert!(
+        view.contains("› project") && view.contains("unstaged   edited"),
+        "{view}"
+    );
+    assert!(
+        view.contains("+in index") && !view.contains("on disk"),
+        "{view}"
+    );
+    let row = view
+        .lines()
+        .position(|s| s.contains("unstaged   edited"))
+        .unwrap();
+    app.mouse(mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        15,
+        row as u16,
+    ));
     app.diff.as_mut().unwrap().finish();
-    let view = screen(&mut app, 80, 16);
-    assert!(view.contains("-in index") && view.contains("+on disk"), "{view}");
-    app.key(KeyCode::Esc);
+    let view = screen(&mut app, 80, 24);
+    assert!(
+        view.contains("-in index") && view.contains("+on disk"),
+        "{view}"
+    );
 
     app.key(KeyCode::Char(']'));
-    app.key(KeyCode::Enter);
     app.diff.as_mut().unwrap().finish();
-    let view = screen(&mut app, 80, 16);
-    assert!(view.contains("-removed") && view.contains("+++ /dev/null"), "{view}");
+    let view = screen(&mut app, 80, 24);
+    assert!(
+        view.contains("-removed") && view.contains("+++ /dev/null"),
+        "{view}"
+    );
     app.key(KeyCode::Esc);
 
     app.key(KeyCode::Char(']'));
     app.key(KeyCode::Enter);
     app.diff.as_mut().unwrap().finish();
     let view = screen(&mut app, 34, 8);
-    assert!(view.contains("--- /dev/null") && !view.contains("+last"), "{view}");
-    app.key(KeyCode::PageDown);
+    assert!(
+        view.contains("› project") && view.contains("diff --git") && !view.contains("+last"),
+        "{view}"
+    );
+    app.mouse(mouse(MouseEventKind::ScrollDown, 1, 6));
+    let view = screen(&mut app, 34, 8);
+    assert!(
+        view.contains("› project") && !view.contains("diff --git"),
+        "{view}"
+    );
+    for _ in 0..4 {
+        app.key(KeyCode::PageDown);
+    }
     assert!(screen(&mut app, 34, 8).contains("+last"));
 
     fs::write(root.join("another"), "unrelated\n").unwrap();
     fs::write(root.join("new file"), "refreshed\n").unwrap();
     app.update(snapshot());
     app.diff.as_mut().unwrap().finish();
-    let view = screen(&mut app, 80, 16);
-    assert!(view.contains("+refreshed") && !view.contains("unrelated"), "{view}");
+    let view = screen(&mut app, 80, 24);
+    assert!(
+        view.contains("+refreshed") && !view.contains("unrelated"),
+        "{view}"
+    );
     fs::remove_file(root.join("new file")).unwrap();
     app.update(snapshot());
-    assert!(screen(&mut app, 80, 16).contains("› project"));
+    let view = screen(&mut app, 80, 16);
+    assert!(
+        view.contains("› project") && view.contains(" Log ") && !view.contains(" Diff "),
+        "{view}"
+    );
 }

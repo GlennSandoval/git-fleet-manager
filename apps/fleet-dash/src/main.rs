@@ -26,9 +26,9 @@ Watch local Git repositories under one or more non-overlapping directories.
 Defaults to the current directory and a search depth of 2 (root = 0).
 
 Click a repository or use Up/Down or k/j to select it. Use [ and ] to select
-a file, then press Enter or click a file to see its diff. The wheel moves
-through repositories, files or diff lines under the pointer.
-In a diff, use j/k or PgUp/PgDn to scroll, Left/Right to pan and Esc to return.
+a file, then press Enter or click a file to open its diff.
+The wheel moves through repositories, files or diff lines under the pointer.
+In a diff, use j/k or PgUp/PgDn to scroll, Left/Right to pan and Esc to close.
 Press r to refresh or q to quit.";
 
 fn main() -> io::Result<()> {
@@ -99,7 +99,7 @@ fn run(monitor: &Monitor, multiple: bool) -> io::Result<()> {
         }
         terminal.draw(|frame| app.draw(frame, multiple))?;
         while let Some(remaining) = next.checked_duration_since(Instant::now()) {
-            let timeout = if app.loading_diff() {
+            let timeout = if app.loading() {
                 remaining.min(Duration::from_millis(40))
             } else {
                 remaining

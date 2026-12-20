@@ -25,17 +25,22 @@ behind the locally known upstream. The dashboard does not fetch. `none` means
 there is no upstream. Stale rows may show older data and do not count towards
 the dirty total.
 
-Click a repository row to select it. Use the mouse wheel over the repository
-list to change the selection or over the details to select a changed file.
+Click a repository row to select it. In a wide terminal, the left column shows
+the fleet and the selected repository's status, files, latest commit and stash
+count. The Log pane on the right shows recent commits for that repository.
+Use the mouse wheel over the repository list to change the selection or over
+the files to select a changed file.
 With the keyboard, use `j`/`k` or the up and down arrows to select a repository
 and `[`/`]` to select a file.
 
-Click a file or press Enter to see its diff. Staged rows compare the index
-with `HEAD`; unstaged rows compare the working tree with the index. A file
+Click a file or press Enter to open its diff in place of the log. In a narrow
+or short terminal, the diff opens below the dashboard instead. Use `[`/`]`
+or click another file to switch diffs. Staged rows compare the index with
+`HEAD`; unstaged rows compare the working tree with the index. A file
 can appear in both groups. Deleted files show removed lines, and untracked
 files show additions without staging them. Git may show a summary for binary
 files. Scroll with the wheel, `j`/`k`, or Page Up/Page Down. Use the left and
-right arrows to pan across long lines. Press Esc to return to the dashboard.
+right arrows to pan across long lines. Press Esc to close the diff pane.
 
 The dashboard watches for changes and rescans every 30 seconds. Press `r` to
 request a scan or `q` to quit.

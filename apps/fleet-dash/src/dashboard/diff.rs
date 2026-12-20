@@ -8,10 +8,10 @@ use crossterm::event::KeyCode;
 use fleet_core::{DiffKind, diff_path, diff_untracked_path};
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout},
+    layout::Rect,
     style::Stylize,
     text::Line,
-    widgets::{Paragraph, Wrap},
+    widgets::{Borders, Paragraph, Wrap},
 };
 
 use super::FileKind;
@@ -82,29 +82,28 @@ impl DiffView {
         true
     }
 
-    pub(super) fn draw(&mut self, frame: &mut Frame, kind: FileKind, path: &Path) {
+    pub(super) fn draw(&mut self, frame: &mut Frame, area: Rect, kind: FileKind, path: &Path) {
         if self.worker.as_ref().is_some_and(JoinHandle::is_finished) {
             self.finish();
         }
-        let [title, body, footer] = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Min(0),
-            Constraint::Length(1),
-        ])
-        .areas(frame.area());
+        let mut block = super::panel(" Diff ", true).title_top(Line::from(vec![
+            " ".into(),
+            kind.label(),
+            " ".into(),
+            path.to_string_lossy().into(),
+            " ".into(),
+        ]));
+        if area.height < 5 {
+            block = block.borders(Borders::TOP);
+        }
+        let body = block.inner(area);
         self.height = body.height;
-        let heading = Line::from(vec![kind.label(), "  ".into(), path.to_string_lossy().into()]);
-        frame.render_widget(heading.bold(), title);
-        let keys = if footer.width >= 60 {
-            " Esc back   j/k or wheel scroll   PgUp/PgDn page   ←/→ pan"
-        } else {
-            "Esc back  j/k scroll  ←/→ pan"
-        };
-        frame.render_widget(keys.cyan(), footer);
+        frame.render_widget(block, area);
         match &self.patch {
             None => frame.render_widget("Loading diff…", body),
             Some(Err(error)) => frame.render_widget(
-                Paragraph::new(format!("Diff unavailable: {error}").red()).wrap(Wrap { trim: false }),
+                Paragraph::new(format!("Diff unavailable: {error}").red())
+                    .wrap(Wrap { trim: false }),
                 body,
             ),
             Some(Ok(patch)) if patch.text.is_empty() => {
