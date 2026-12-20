@@ -392,8 +392,7 @@ impl Dashboard {
                 .map(|repo| file_count(repo.summary.status.as_ref().unwrap()))
                 .max()
                 .unwrap_or_default();
-            let [status, files, list, commit] = sidebar_areas(sidebar, max_files, repos.len());
-            draw_status(frame, status, repo);
+            let [files, list, commit] = sidebar_areas(sidebar, max_files, repos.len());
             draw_commit(frame, commit, repo);
             draw_files(frame, files, repo, &mut self.files, file_panel);
             self.mouse_areas.repositories = list;
@@ -462,13 +461,12 @@ fn file_count(status: &Status) -> usize {
     status.staged.len() + status.unstaged.len() + status.untracked.len()
 }
 
-fn sidebar_areas(area: Rect, max_files: usize, repos: usize) -> [Rect; 4] {
+fn sidebar_areas(area: Rect, max_files: usize, repos: usize) -> [Rect; 3] {
     // Size Files for the fleet so selecting a different repo does not move the rows.
-    let extra = usize::from(area.height - 12);
+    let extra = usize::from(area.height - 9);
     let spare = extra.saturating_sub(repos.saturating_sub(1));
     let files = max_files.saturating_sub(1).min(spare.max(extra / 2)) as u16;
     Layout::vertical([
-        Constraint::Length(3),
         Constraint::Length(3 + files),
         Constraint::Min(3),
         Constraint::Length(3),
@@ -553,29 +551,6 @@ fn divergence(repo: &MonitoredRepository) -> Span<'static> {
         Ok(None) => "none".dark_gray(),
         Err(_) => "unknown".red(),
     }
-}
-
-fn draw_status(frame: &mut Frame, area: Rect, repo: &MonitoredRepository) {
-    let mut line = Line::default();
-    let tracking = match &repo.summary.upstream {
-        Ok(Some(up)) => {
-            line.push_span(divergence(repo));
-            line.push_span(" ");
-            let name = up
-                .reference
-                .strip_prefix("refs/remotes/")
-                .unwrap_or(&up.reference);
-            format!(" {name} ").cyan()
-        }
-        Ok(None) => " Upstream: none ".dark_gray(),
-        Err(_) => " Upstream unavailable ".red(),
-    };
-    let block = panel(" Status ", false).title_bottom(Line::from(tracking).right_aligned());
-    let name = repo.path.file_name().unwrap_or(repo.path.as_os_str());
-    line.push_span(Span::raw(name.to_string_lossy()).bold());
-    line.push_span(" → ");
-    line.push_span(Span::raw(branch(repo)).light_green().bold());
-    frame.render_widget(Paragraph::new(line).block(block), area);
 }
 
 fn draw_commit(frame: &mut Frame, area: Rect, repo: &MonitoredRepository) {
