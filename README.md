@@ -25,12 +25,16 @@ behind the locally known upstream. The dashboard does not fetch. `none` means
 there is no upstream. Stale rows may show older data and do not count towards
 the dirty total.
 
-Click a repository row to select it. In a wide terminal, the left column shows
-the fleet and the selected repository's files.
-The right pane has two tabs: Log shows recent commits and Stash lists the
-selected repository's stashes, newest first.
-Use the mouse wheel over the repository list to change the selection or over
-the files to select a changed file.
+Click a repository row to select it. Use the mouse wheel over the repository
+list to change the selection or over the files to select a changed file.
+
+In wide mode, the left column shows the fleet and the selected repository's
+files. The right pane has two tabs: Log shows recent commits and Stash lists
+the selected repository's stashes, newest first.
+Press `l` (lowercase L) to switch between wide and compact layouts when both
+fit. Compact mode stacks Repositories, Files and Log/Stash from top to bottom.
+Narrow or short terminals always use compact mode. When you enlarge the
+terminal, the dashboard restores your choice for this session.
 
 Press Tab to cycle through visible panes, or press `1` for Repositories,
 `2` for Files or `3` for Log/Stash or an open Diff. The green border marks
@@ -39,8 +43,8 @@ In other panes, these keys select the previous or next file. Use `j`/`k` or
 the down and up arrows to move through repositories or files. Switching
 focus leaves the diff open.
 
-Click a file or press Enter to open its diff in place of the log. In a narrow
-or short terminal, the diff opens below the dashboard instead. Use `[`/`]`
+Click a file or press Enter to open its diff in place of the log. In compact
+mode, the diff opens below Files instead. Use `[`/`]`
 or click another file to switch diffs. Staged rows compare the index with
 `HEAD`; unstaged rows compare the working tree with the index. A file
 can appear in both groups. Deleted files show removed lines, and untracked

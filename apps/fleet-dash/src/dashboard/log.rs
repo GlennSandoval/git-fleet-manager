@@ -69,17 +69,20 @@ impl Log {
                 name.dark_gray()
             }
         };
-        let block = super::panel(" [3] ", focused)
-            .title(Line::from(vec![
-                tab(" Log ", !self.showing_stashes),
-                "│".dark_gray(),
-                tab(" Stash ", self.showing_stashes),
-            ]))
-            .title_bottom(
+        let block = super::panel(" [3] ", focused).title(Line::from(vec![
+            tab(" Log ", !self.showing_stashes),
+            "│".dark_gray(),
+            tab(" Stash ", self.showing_stashes),
+        ]));
+        let block = if area.height < 3 {
+            block.borders(super::pane_borders(area))
+        } else {
+            block.title_bottom(
                 Line::from(repo.path.to_string_lossy())
                     .dark_gray()
                     .right_aligned(),
-            );
+            )
+        };
         let body = block.inner(area);
         frame.render_widget(block, area);
         if repo.stale {

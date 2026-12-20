@@ -24,7 +24,8 @@ pub(super) struct Dashboard {
     diff: Option<DiffView>,
     difftastic: bool,
     log: log::Log,
-    history_visible: bool,
+    wide_available: bool,
+    prefer_compact: bool,
     clicked_row: Option<usize>,
     mouse_areas: MouseAreas,
 }
@@ -207,15 +208,22 @@ impl Dashboard {
         self.diff.as_ref().is_some_and(DiffView::pending) || self.log.pending()
     }
 
+    fn wide(&self) -> bool {
+        self.wide_available && !self.prefer_compact
+    }
+
     pub(super) fn key(&mut self, key: KeyCode) -> bool {
         match (key, self.diff.as_mut()) {
+            (KeyCode::Char('l'), _) if self.wide_available => {
+                self.prefer_compact = !self.prefer_compact;
+            }
             (KeyCode::Tab, _) if self.snapshot.repositories.is_empty() => return false,
             (KeyCode::Tab, Some(diff)) if diff.focused => self.focus_list(ListPane::Repositories),
             (KeyCode::Tab, _) if self.active_list == ListPane::Repositories => {
                 self.focus_list(ListPane::Files);
             }
             (KeyCode::Tab, Some(diff)) => diff.focused = true,
-            (KeyCode::Tab, None) if self.active_list == ListPane::Files && self.history_visible => {
+            (KeyCode::Tab, None) if self.active_list == ListPane::Files => {
                 self.focus_list(ListPane::History);
             }
             (KeyCode::Tab, None) => self.focus_list(ListPane::Repositories),
@@ -224,7 +232,7 @@ impl Dashboard {
                 self.focus_list(ListPane::Files);
             }
             (KeyCode::Char('3') | KeyCode::Enter, Some(diff)) => diff.focused = true,
-            (KeyCode::Char('3'), None) if self.history_visible => {
+            (KeyCode::Char('3'), None) if !self.snapshot.repositories.is_empty() => {
                 self.focus_list(ListPane::History);
             }
             (KeyCode::Char('[' | ']'), None) if self.active_list == ListPane::History => {
@@ -283,10 +291,8 @@ impl Dashboard {
                 } else if self.mouse_areas.main.contains(pos) {
                     if let Some(diff) = &mut self.diff {
                         diff.focused = true;
-                    } else if self.history_visible {
-                        self.focus_list(ListPane::History);
                     } else {
-                        return false;
+                        self.focus_list(ListPane::History);
                     }
                 } else {
                     return false;
@@ -329,12 +335,9 @@ impl Dashboard {
                     .as_ref()
                     .map(|e| format!("Watch error: {e}"))
             });
-        self.history_visible = !repos.is_empty()
+        self.wide_available = !repos.is_empty()
             && area.width >= 80
             && area.height >= 15 + u16::from(warning.is_some());
-        if !self.history_visible && self.active_list == ListPane::History {
-            self.active_list = ListPane::Repositories;
-        }
         if area.width < 34 || area.height < 8 {
             frame.render_widget("q quit | Need 34x8", area);
             return;
@@ -359,17 +362,24 @@ impl Dashboard {
             " Tab focus  j/k move  [] file  Enter diff  Esc close"
         } else if self.diff.is_some() {
             "Tab focus j/k move [] file Esc"
-        } else if self.active_list == ListPane::History {
+        } else if self.active_list == ListPane::History && area.width >= 63 {
             " Tab focus  [/] switch tab  Esc repositories  r refresh  q quit"
+        } else if self.active_list == ListPane::History {
+            "Tab focus  [/] switch tab  r  q"
         } else if area.width >= 72 {
-            " Tab focus  j/k move  [/] file  Enter or click: diff  r refresh  q quit"
+            " Tab focus  j/k move  [/] file  Enter/click diff  r refresh  q quit"
         } else if area.width >= 50 {
             " Tab focus  j/k move  [] file  Enter diff  r  q"
         } else {
             "Tab focus j/k move Enter diff r q"
         };
+        let mut keys = Line::from(keys);
+        if self.wide_available {
+            keys.push_span("  l layout");
+        }
+        let show_name = usize::from(footer.width) >= keys.width() + 13;
         frame.render_widget(keys.light_blue().bold(), footer);
-        if usize::from(footer.width) >= keys.len() + 13 {
+        if show_name {
             frame.render_widget(
                 Line::from("fleet-dash ".green().bold()).right_aligned(),
                 footer,
@@ -394,7 +404,7 @@ impl Dashboard {
         let files_focused = !diff_focused && self.active_list == ListPane::Files;
         let mut repositories = panel(" [1] Repositories ", repos_focused);
         let file_panel = panel(FILES_TITLE, files_focused);
-        let (repo_area, details, diff_area) = if self.history_visible {
+        let (repo_area, details, main) = if self.wide() {
             let [sidebar, main] = Layout::horizontal([
                 Constraint::Length((body.width / 3).max(36)),
                 Constraint::Min(0),
@@ -409,32 +419,31 @@ impl Dashboard {
                 .unwrap_or_default();
             let [list, files] = sidebar_areas(sidebar, max_files, repos.len());
             draw_files(frame, files, repo, &mut self.files, file_panel);
-            if self.diff.is_none() {
-                self.log
-                    .draw(frame, main, repo, self.active_list == ListPane::History);
-            }
             (list, files, main)
         } else {
-            let diff_height = if self.diff.is_some() {
-                body.height.div_ceil(2).min(body.height - 4)
-            } else {
-                0
+            let main_height = match body.height {
+                6 => 2,
+                7..=11 => 3,
+                height => (height / 2).min(height - 8),
             };
-            let [top, diff] =
-                Layout::vertical([Constraint::Min(0), Constraint::Length(diff_height)]).areas(body);
-            let rows = repos.len().min(usize::from((top.height / 2).max(2) - 1));
+            let [top, main] =
+                Layout::vertical([Constraint::Min(0), Constraint::Length(main_height)]).areas(body);
+            let list_height = usize::from(top.height / 2).min(repos.len() + 2) as u16;
             let [list, details] =
-                Layout::vertical([Constraint::Length(1 + rows as u16), Constraint::Min(0)])
-                    .areas(top);
-            repositories = repositories.borders(Borders::TOP);
+                Layout::vertical([Constraint::Length(list_height), Constraint::Min(0)]).areas(top);
+            repositories = repositories.borders(pane_borders(list));
+            let file_panel = file_panel.borders(pane_borders(details));
             draw_details(frame, details, repo, &mut self.files, file_panel);
-            (list, details, diff)
+            (list, details, main)
         };
         if let Some(diff) = &mut self.diff {
             let (kind, path) = file_at(repo, self.files.selected).unwrap();
-            diff.draw(frame, diff_area, kind, path);
+            diff.draw(frame, main, kind, path);
+        } else {
+            self.log
+                .draw(frame, main, repo, self.active_list == ListPane::History);
         }
-        self.mouse_areas.main = diff_area;
+        self.mouse_areas.main = main;
         self.mouse_areas.repositories = repo_area;
         let list = repositories.inner(repo_area);
         let rows = repos.len().min(usize::from(list.height));
@@ -456,6 +465,14 @@ impl Dashboard {
             let row = Rect::new(list.x, list.y + i as u16, list.width, 1);
             draw_repository(frame, row, repo, start + i == self.selected, multiple);
         }
+    }
+}
+
+fn pane_borders(area: Rect) -> Borders {
+    if area.height < 3 {
+        Borders::TOP | Borders::LEFT | Borders::RIGHT
+    } else {
+        Borders::ALL
     }
 }
 
@@ -607,21 +624,13 @@ fn draw_details(
     list: &mut FileList,
     block: Block<'_>,
 ) {
-    let [title, info, files] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(u16::from(area.height > 2)),
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let [info, files] = Layout::vertical([
+        Constraint::Length(u16::from(inner.height > 1)),
         Constraint::Min(0),
     ])
-    .areas(area);
-    frame.render_widget(block.borders(Borders::TOP), title);
-    let location = Line::from(repo.path.to_string_lossy())
-        .cyan()
-        .right_aligned();
-    let width = title.width - FILES_TITLE.len() as u16 - 1;
-    frame.render_widget(
-        location,
-        Rect::new(title.right() - width, title.y, width, 1),
-    );
+    .areas(inner);
     if let Some(error) = &repo.error {
         let message = format!("Stale: {error}");
         frame.render_widget(
@@ -659,13 +668,6 @@ fn draw_details(
             branch(repo),
             sync(repo)
         )));
-    }
-    if lines.len() < metadata_rows && (area.width < 82 || status.is_clean()) {
-        match &repo.summary.latest_commit {
-            Ok(Some(c)) => lines.push(Line::from(format!("{:.7} {}", c.id, c.subject)).dim()),
-            Ok(None) => lines.push(Line::from("No commits yet").dim()),
-            Err(_) => lines.push(Line::from("Commit unavailable").red()),
-        }
     }
     let first = files.y + lines.len() as u16;
     let available = height - lines.len();

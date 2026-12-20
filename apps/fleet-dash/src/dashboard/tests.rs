@@ -71,21 +71,21 @@ fn clicking_a_scrolled_row_accounts_for_warnings_and_keeps_it_under_the_pointer(
         ..Default::default()
     });
     app.move_by(3);
-    let view = screen(&mut app, 60, 11);
+    let view = screen(&mut app, 60, 22);
     let row = view
         .lines()
         .position(|line| line.contains("project-4"))
         .unwrap();
-    let click = mouse(MouseEventKind::Down(MouseButton::Left), 59, row as u16);
+    let click = mouse(MouseEventKind::Down(MouseButton::Left), 58, row as u16);
     app.mouse(click);
-    let view = screen(&mut app, 60, 11);
+    let view = screen(&mut app, 60, 22);
     assert!(view.lines().nth(row).unwrap().contains("› project-4"));
     assert!(view.contains("/fleet/project-4"));
 
     // After shrinking to a single row, only that row can select a repository.
     let view = screen(&mut app, 34, 8);
     assert!(view.contains("› project-4"));
-    app.mouse(mouse(MouseEventKind::ScrollDown, 0, 3));
+    app.mouse(mouse(MouseEventKind::ScrollDown, 1, 2));
     assert!(screen(&mut app, 34, 8).contains("› project-5"));
 }
 
@@ -115,7 +115,7 @@ fn wheel_and_page_keys_scroll_repository_rows() {
     app.key(KeyCode::PageUp);
     assert!(screen(&mut app, 100, 17).contains("› project-1 "));
     let compact = screen(&mut app, 34, 8);
-    assert!(compact.lines().next().unwrap().contains("2–3/20"));
+    assert!(compact.lines().next().unwrap().contains("2–2/20"));
     let expanded = screen(&mut app, 100, 40);
     assert!(!expanded.lines().next().unwrap().contains("/20"));
 }
@@ -167,14 +167,14 @@ fn wheel_scrolls_only_the_target_pane_and_selection_resets_file_scroll() {
     });
     let view = screen(&mut app, 34, 8);
     assert!(view.contains("first"));
-    app.mouse(mouse(MouseEventKind::ScrollDown, 1, 6));
+    app.mouse(mouse(MouseEventKind::ScrollDown, 1, 3));
     let view = screen(&mut app, 34, 8);
     assert!(view.contains("› api") && view.contains("last"));
-    app.mouse(mouse(MouseEventKind::ScrollUp, 1, 6));
+    app.mouse(mouse(MouseEventKind::ScrollUp, 1, 3));
     assert!(screen(&mut app, 34, 8).contains("first"));
 
-    app.mouse(mouse(MouseEventKind::ScrollDown, 1, 6));
-    app.mouse(mouse(MouseEventKind::ScrollDown, 1, 2));
+    app.mouse(mouse(MouseEventKind::ScrollDown, 1, 3));
+    app.mouse(mouse(MouseEventKind::ScrollDown, 1, 1));
     assert!(screen(&mut app, 34, 8).contains("› web"));
     app.mouse(mouse(MouseEventKind::ScrollUp, 1, 1));
     let view = screen(&mut app, 34, 8);
@@ -331,10 +331,12 @@ fn narrow_panes_keep_the_repository_end_of_long_paths() {
         ..Default::default()
     });
     let view = screen(&mut app, 40, 12);
+    let files = view.lines().find(|row| row.contains("[2] Files")).unwrap();
+    assert!(!files.contains("payment"), "{view}");
     assert!(view.contains("checkout/payment"), "{view}");
     assert!(
         view.lines()
-            .any(|line| line.trim_end().ends_with("0 untracked"))
+            .any(|line| line.trim_end_matches('│').trim_end().ends_with("0 untracked"))
     );
 }
 
@@ -357,7 +359,7 @@ fn one_visible_file_is_scrollable_and_widening_restores_the_full_list() {
 }
 
 #[test]
-fn tab_wraps_after_files_when_history_is_hidden() {
+fn tab_cycles_through_all_three_panes_at_minimum_size() {
     let mut app = Dashboard::default();
     assert!(!app.key(KeyCode::Tab));
     app.update(MonitorSnapshot {
@@ -377,8 +379,49 @@ fn tab_wraps_after_files_when_history_is_hidden() {
     app.key(KeyCode::Down);
     assert!(screen(&mut app, 34, 8).contains("› untracked  last"));
     app.key(KeyCode::Tab);
+    app.key(KeyCode::Char(']'));
+    assert!(screen(&mut app, 34, 8).contains("No stashes"));
+    app.key(KeyCode::Tab);
     app.key(KeyCode::Down);
     assert!(screen(&mut app, 34, 8).contains("› web"));
+}
+
+#[test]
+fn layout_toggle_preserves_history_focus_and_tab_across_resizes() {
+    let mut app = Dashboard::default();
+    app.update(MonitorSnapshot {
+        repositories: vec![
+            repo("api", Status::default()),
+            repo("web", Status::default()),
+        ],
+        ..Default::default()
+    });
+    let toggle = KeyCode::Char('l');
+    let wide = screen(&mut app, 80, 15);
+    assert!(wide.contains("Log │ Stash") && wide.contains("l layout"));
+    app.key(KeyCode::Char('3'));
+    assert!(app.key(toggle));
+    let compact = screen(&mut app, 80, 15);
+    assert!(compact.find("[2] Files").unwrap() < compact.find("Log │ Stash").unwrap());
+    assert!(compact.contains("l layout"));
+    for (left, right) in [('┌', '┐'), ('└', '┘')] {
+        let borders = compact
+            .lines()
+            .filter(|row| row.starts_with(left) && row.ends_with(right));
+        assert_eq!(borders.count(), 3, "{compact}");
+    }
+    app.key(KeyCode::Char(']'));
+    let narrow = screen(&mut app, 79, 15);
+    assert!(narrow.contains("No stashes") && !narrow.contains("l layout"));
+    assert!(!app.key(toggle));
+    let compact = screen(&mut app, 100, 24);
+    assert!(compact.find("[2] Files").unwrap() < compact.find("Log │ Stash").unwrap());
+    assert!(app.key(toggle));
+    let wide = screen(&mut app, 100, 24);
+    assert!(wide.lines().next().unwrap().contains("Log │ Stash"));
+    assert!(wide.contains("No stashes"));
+    let short = screen(&mut app, 80, 14);
+    assert!(short.find("[2] Files").unwrap() < short.find("Log │ Stash").unwrap());
 }
 
 #[test]
@@ -417,9 +460,13 @@ fn history_tabs_follow_focus_and_leave_files_selected() {
     assert!(app.active_list == ListPane::Repositories);
     app.key(KeyCode::Char('3'));
     screen(&mut app, 40, 12);
-    assert!(!app.key(KeyCode::Char('3')));
+    assert!(app.key(KeyCode::Char('3')));
     app.key(KeyCode::Char('['));
-    assert!(screen(&mut app, 40, 12).contains("› untracked  first"));
+    assert!(!screen(&mut app, 40, 12).contains("No stashes"));
+    app.key(KeyCode::Char('2'));
+    app.mouse(mouse(left, 1, 9));
+    app.key(KeyCode::Char(']'));
+    assert!(screen(&mut app, 40, 12).contains("No stashes"));
 }
 
 #[test]
@@ -529,6 +576,14 @@ fn opens_the_selected_comparison_and_follows_the_file_across_refreshes() {
         view.contains("+in index") && !view.contains("on disk"),
         "{view}"
     );
+    assert!(app.key(KeyCode::Char('l')));
+    let compact = screen(&mut app, 80, 24);
+    assert!(!compact.lines().next().unwrap().contains("[3] Diff"));
+    assert!(compact.contains("[3] Diff") && compact.contains("+in index"));
+    assert!(app.diff.as_ref().unwrap().focused);
+    assert!(app.key(KeyCode::Char('l')));
+    let view = screen(&mut app, 80, 24);
+    assert!(view.lines().next().unwrap().contains("[3] Diff"));
     let row = view
         .lines()
         .position(|s| s.contains("unstaged   edited"))
@@ -594,12 +649,12 @@ fn opens_the_selected_comparison_and_follows_the_file_across_refreshes() {
     assert!(!app.key(KeyCode::PageDown));
     app.key(KeyCode::Tab);
     app.key(KeyCode::Down);
-    assert!(screen(&mut app, 34, 8).contains("--- /dev/null"));
+    assert!(screen(&mut app, 34, 8).contains("index "));
     app.key(KeyCode::Tab);
     assert!(!app.key(KeyCode::PageDown));
     app.key(KeyCode::Char('3'));
     assert!(!screen(&mut app, 34, 8).contains("diff --git"));
-    for _ in 0..4 {
+    for _ in 0..10 {
         app.key(KeyCode::PageDown);
     }
     assert!(screen(&mut app, 34, 8).contains("+last"));

@@ -12,7 +12,7 @@ use ratatui::{
     layout::Rect,
     style::{Color, Style, Stylize},
     text::{Line, Span},
-    widgets::{Borders, Paragraph, Wrap},
+    widgets::{Paragraph, Wrap},
 };
 
 use super::FileKind;
@@ -124,9 +124,7 @@ impl DiffView {
             path.to_string_lossy().into(),
             " ".into(),
         ]));
-        if area.height < 5 {
-            block = block.borders(Borders::TOP);
-        }
+        block = block.borders(super::pane_borders(area));
         let body = block.inner(area);
         self.height = body.height;
         frame.render_widget(block, area);
