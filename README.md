@@ -26,7 +26,7 @@ there is no upstream. Stale rows may show older data and do not count towards
 the dirty total.
 
 Click a repository row to select it. In a wide terminal, the left column shows
-the fleet and the selected repository's files and latest commit.
+the fleet and the selected repository's files.
 The right pane has two tabs: Log shows recent commits and Stash lists the
 selected repository's stashes, newest first.
 Use the mouse wheel over the repository list to change the selection or over

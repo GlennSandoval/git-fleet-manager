@@ -407,8 +407,7 @@ impl Dashboard {
                 .map(|repo| file_count(repo.summary.status.as_ref().unwrap()))
                 .max()
                 .unwrap_or_default();
-            let [list, files, commit] = sidebar_areas(sidebar, max_files, repos.len());
-            draw_commit(frame, commit, repo);
+            let [list, files] = sidebar_areas(sidebar, max_files, repos.len());
             draw_files(frame, files, repo, &mut self.files, file_panel);
             self.mouse_areas.repositories = list;
             let rows = repositories.inner(list);
@@ -476,18 +475,13 @@ fn file_count(status: &Status) -> usize {
     status.staged.len() + status.unstaged.len() + status.untracked.len()
 }
 
-fn sidebar_areas(area: Rect, max_files: usize, repos: usize) -> [Rect; 3] {
+fn sidebar_areas(area: Rect, max_files: usize, repos: usize) -> [Rect; 2] {
     // Size Files for the fleet so selecting a different repo does not move the rows.
-    let extra = usize::from(area.height - 9);
+    let extra = usize::from(area.height - 6);
     let spare = extra.saturating_sub(repos.saturating_sub(1));
     let files = max_files.saturating_sub(1).min(spare.max(extra / 2));
     let files = (files + 2).min(extra.saturating_sub(1).max(files)) as u16;
-    Layout::vertical([
-        Constraint::Min(3),
-        Constraint::Length(3 + files),
-        Constraint::Length(3),
-    ])
-    .areas(area)
+    Layout::vertical([Constraint::Min(3), Constraint::Length(3 + files)]).areas(area)
 }
 
 fn branch(repo: &MonitoredRepository) -> Cow<'_, str> {
@@ -561,19 +555,6 @@ fn divergence(repo: &MonitoredRepository) -> Span<'static> {
         Ok(None) => "none".dark_gray(),
         Err(_) => "unknown".red(),
     }
-}
-
-fn draw_commit(frame: &mut Frame, area: Rect, repo: &MonitoredRepository) {
-    let line = match &repo.summary.latest_commit {
-        Ok(Some(c)) => Line::from(vec![
-            format!("{:.8} ", c.id).green(),
-            c.subject.as_str().into(),
-        ]),
-        Ok(None) => Line::from("No commits yet").dark_gray(),
-        Err(_) => Line::from("Commit unavailable").red(),
-    };
-    let block = panel(" Latest commit ", false);
-    frame.render_widget(Paragraph::new(line).block(block), area);
 }
 
 fn file_counts(status: &Status) -> Vec<Span<'static>> {
