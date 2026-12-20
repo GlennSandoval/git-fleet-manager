@@ -145,7 +145,7 @@ fn wheel_scrolls_only_the_target_pane_and_selection_resets_file_scroll() {
     app.mouse(mouse(MouseEventKind::ScrollDown, 1, 6));
     app.mouse(mouse(MouseEventKind::ScrollDown, 1, 2));
     assert!(screen(&mut app, 34, 8).contains("› web"));
-    app.mouse(mouse(MouseEventKind::ScrollUp, 1, 3));
+    app.mouse(mouse(MouseEventKind::ScrollUp, 1, 1));
     let view = screen(&mut app, 34, 8);
     assert!(view.contains("› api") && view.contains("first"));
 }
@@ -162,16 +162,16 @@ fn non_row_clicks_and_hidden_rows_cannot_change_selection() {
     });
     let view = screen(&mut app, 40, 10);
     let left = MouseEventKind::Down(MouseButton::Left);
-    for row in [0, 1, 4, 9] {
+    for row in [0, 3, 9] {
         app.mouse(mouse(left, 3, row));
         app.mouse(mouse(MouseEventKind::ScrollDown, 3, row));
     }
-    app.mouse(mouse(MouseEventKind::Down(MouseButton::Right), 3, 3));
-    app.mouse(mouse(MouseEventKind::Up(MouseButton::Left), 3, 3));
-    app.mouse(mouse(left, 40, 3));
+    app.mouse(mouse(MouseEventKind::Down(MouseButton::Right), 3, 2));
+    app.mouse(mouse(MouseEventKind::Up(MouseButton::Left), 3, 2));
+    app.mouse(mouse(left, 40, 2));
     assert_eq!(screen(&mut app, 40, 10), view);
     assert!(screen(&mut app, 30, 10).contains("Need 34x8"));
-    app.mouse(mouse(left, 3, 3));
+    app.mouse(mouse(left, 3, 2));
     assert!(screen(&mut app, 40, 10).contains("› api"));
     app.update(MonitorSnapshot::default());
     assert!(screen(&mut app, 40, 10).contains("No repositories found"));
@@ -179,7 +179,7 @@ fn non_row_clicks_and_hidden_rows_cannot_change_selection() {
 }
 
 #[test]
-fn stale_data_is_not_counted_as_current_or_presented_as_clean() {
+fn stale_data_is_not_presented_as_clean() {
     let mut app = Dashboard::default();
     let mut old = repo(
         "api",
@@ -197,7 +197,6 @@ fn stale_data_is_not_counted_as_current_or_presented_as_clean() {
     });
     app.move_by(1);
     let view = screen(&mut app, 60, 12);
-    assert!(view.contains("0 dirty 1 stale"));
     assert!(view.contains("Incomplete scan: unreadable directory"));
     assert!(view.contains("› api"));
     assert!(view.contains("Stale: status failed"));
@@ -239,7 +238,10 @@ fn refresh_keeps_repository_order_and_selection_when_status_changes() {
         ..Default::default()
     });
     let view = screen(&mut app, 100, 18);
-    assert!(view.find("  api ↑").unwrap() < view.find("› web").unwrap(), "{view}");
+    assert!(
+        view.find("  api ↑").unwrap() < view.find("› web").unwrap(),
+        "{view}"
+    );
     for text in [
         "↑3 ↓2",
         "Fix parser",

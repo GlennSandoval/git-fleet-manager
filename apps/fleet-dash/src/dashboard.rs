@@ -278,18 +278,6 @@ impl Dashboard {
         self.log.poll();
         let area = frame.area();
         let repos = &self.snapshot.repositories;
-        let (mut dirty, mut stale, mut max_files) = (0, 0, 0);
-        for repo in repos {
-            match state(repo) {
-                State::Dirty => {
-                    dirty += 1;
-                    let status = repo.summary.status.as_ref().unwrap();
-                    max_files = max_files.max(file_count(status));
-                }
-                State::Stale => stale += 1,
-                _ => {}
-            }
-        }
         let warning = self
             .snapshot
             .errors
@@ -362,10 +350,6 @@ impl Dashboard {
             return;
         };
 
-        let counts = Line::from(vec![
-            format!(" {dirty} dirty ").yellow(),
-            format!("{stale} stale ").fg(if stale > 0 { Color::Red } else { Color::Gray }),
-        ]);
         let repos_focused = !diff_focused && self.active_list == ListPane::Repositories;
         let files_focused = !diff_focused && self.active_list == ListPane::Files;
         let repositories = panel(" [1] Repositories ", repos_focused);
@@ -377,35 +361,24 @@ impl Dashboard {
             ])
             .spacing(1)
             .areas(body);
+            let max_files = repos
+                .iter()
+                .filter(|repo| matches!(state(repo), State::Dirty))
+                .map(|repo| file_count(repo.summary.status.as_ref().unwrap()))
+                .max()
+                .unwrap_or_default();
             let [status, files, list, commit] = sidebar_areas(sidebar, max_files, repos.len());
             draw_status(frame, status, repo);
             draw_commit(frame, commit, repo);
             draw_files(frame, files, repo, &mut self.files, file_panel);
-            let block = repositories.title_bottom(counts).title_bottom(
-                Line::from(format!(" {} of {} ", self.selected + 1, repos.len())).right_aligned(),
-            );
-            let rows = block.inner(list);
-            frame.render_widget(block, list);
+            let rows = repositories.inner(list);
+            frame.render_widget(repositories, list);
             if self.diff.is_none() {
                 self.log
                     .draw(frame, main, repo, self.active_list == ListPane::History);
             }
             (rows, files, main)
         } else {
-            // Leave room for both list headings and one row in each when the diff is open.
-            let show_header = self.diff.is_none() || body.height >= 9;
-            let [header, body] = Layout::vertical([
-                Constraint::Length(u16::from(show_header)),
-                Constraint::Min(0),
-            ])
-            .areas(body);
-            if show_header {
-                frame.render_widget(
-                    format!(" {} repos", repos.len()).light_green().bold(),
-                    header,
-                );
-                frame.render_widget(counts.right_aligned(), header);
-            }
             let diff_height = if self.diff.is_some() {
                 body.height.div_ceil(2).min(body.height - 4)
             } else {
