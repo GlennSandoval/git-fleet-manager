@@ -101,8 +101,12 @@ fn wheel_and_page_keys_scroll_repository_rows() {
     let view = screen(&mut app, 100, 17);
     let rows = view.lines().filter(|line| line.contains("→ main")).count();
     assert!(rows > 1);
+    let range = format!("1–{rows}/20");
+    assert!(view.lines().next().unwrap().contains(&range));
     app.mouse(mouse(MouseEventKind::ScrollDown, 2, 1));
     let view = screen(&mut app, 100, 17);
+    let range = format!("2–{}/20", rows + 1);
+    assert!(view.lines().next().unwrap().contains(&range));
     assert!(view.lines().nth(1).unwrap().contains("› project-1 "));
     app.key(KeyCode::PageDown);
     let view = screen(&mut app, 100, 17);
@@ -110,6 +114,10 @@ fn wheel_and_page_keys_scroll_repository_rows() {
     assert!(view.lines().nth(1).unwrap().contains(&next), "{view}");
     app.key(KeyCode::PageUp);
     assert!(screen(&mut app, 100, 17).contains("› project-1 "));
+    let compact = screen(&mut app, 34, 8);
+    assert!(compact.lines().next().unwrap().contains("2–3/20"));
+    let expanded = screen(&mut app, 100, 40);
+    assert!(!expanded.lines().next().unwrap().contains("/20"));
 }
 
 #[test]

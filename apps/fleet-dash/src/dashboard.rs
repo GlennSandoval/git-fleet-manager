@@ -392,9 +392,9 @@ impl Dashboard {
 
         let repos_focused = !diff_focused && self.active_list == ListPane::Repositories;
         let files_focused = !diff_focused && self.active_list == ListPane::Files;
-        let repositories = panel(" [1] Repositories ", repos_focused);
+        let mut repositories = panel(" [1] Repositories ", repos_focused);
         let file_panel = panel(FILES_TITLE, files_focused);
-        let (list, details, diff_area) = if self.history_visible {
+        let (repo_area, details, diff_area) = if self.history_visible {
             let [sidebar, main] = Layout::horizontal([
                 Constraint::Length((body.width / 3).max(36)),
                 Constraint::Min(0),
@@ -409,14 +409,11 @@ impl Dashboard {
                 .unwrap_or_default();
             let [list, files] = sidebar_areas(sidebar, max_files, repos.len());
             draw_files(frame, files, repo, &mut self.files, file_panel);
-            self.mouse_areas.repositories = list;
-            let rows = repositories.inner(list);
-            frame.render_widget(repositories, list);
             if self.diff.is_none() {
                 self.log
                     .draw(frame, main, repo, self.active_list == ListPane::History);
             }
-            (rows, files, main)
+            (list, files, main)
         } else {
             let diff_height = if self.diff.is_some() {
                 body.height.div_ceil(2).min(body.height - 4)
@@ -426,14 +423,10 @@ impl Dashboard {
             let [top, diff] =
                 Layout::vertical([Constraint::Min(0), Constraint::Length(diff_height)]).areas(body);
             let rows = repos.len().min(usize::from((top.height / 2).max(2) - 1));
-            let [title, list, details] = Layout::vertical([
-                Constraint::Length(1),
-                Constraint::Length(rows as u16),
-                Constraint::Min(0),
-            ])
-            .areas(top);
-            self.mouse_areas.repositories = title.union(list);
-            frame.render_widget(repositories.borders(Borders::TOP), title);
+            let [list, details] =
+                Layout::vertical([Constraint::Length(1 + rows as u16), Constraint::Min(0)])
+                    .areas(top);
+            repositories = repositories.borders(Borders::TOP);
             draw_details(frame, details, repo, &mut self.files, file_panel);
             (list, details, diff)
         };
@@ -442,10 +435,17 @@ impl Dashboard {
             diff.draw(frame, diff_area, kind, path);
         }
         self.mouse_areas.main = diff_area;
+        self.mouse_areas.repositories = repo_area;
+        let list = repositories.inner(repo_area);
         let rows = repos.len().min(usize::from(list.height));
         // Keep the clicked row under the pointer instead of recentring the list.
         let anchor = self.clicked_row.unwrap_or(rows / 2).min(rows - 1);
         let start = self.selected.saturating_sub(anchor).min(repos.len() - rows);
+        if rows < repos.len() {
+            let range = format!(" {}–{}/{} ", start + 1, start + rows, repos.len());
+            repositories = repositories.title_top(Line::from(range).right_aligned());
+        }
+        frame.render_widget(repositories, repo_area);
         self.mouse_areas.rows = Rect {
             height: rows as u16,
             ..list
