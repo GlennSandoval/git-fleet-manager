@@ -30,8 +30,12 @@ the fleet and the selected repository's status, files, latest commit and stash
 count. The Log pane on the right shows recent commits for that repository.
 Use the mouse wheel over the repository list to change the selection or over
 the files to select a changed file.
-With the keyboard, use `j`/`k` or the up and down arrows to select a repository
-and `[`/`]` to select a file.
+
+Press Tab to cycle through Repositories, Files and the Diff when open.
+Press `1`, `2` or `3` to jump directly to those panes. The green border
+marks the focused pane. Use `j`/`k` or the down and up arrows to move
+in that pane. Switching focus leaves the diff open. Use `[`/`]` to select a
+file from any pane.
 
 Click a file or press Enter to open its diff in place of the log. In a narrow
 or short terminal, the diff opens below the dashboard instead. Use `[`/`]`
@@ -39,8 +43,9 @@ or click another file to switch diffs. Staged rows compare the index with
 `HEAD`; unstaged rows compare the working tree with the index. A file
 can appear in both groups. Deleted files show removed lines, and untracked
 files show additions without staging them. Git may show a summary for binary
-files. Scroll with the wheel, `j`/`k`, or Page Up/Page Down. Use the left and
-right arrows to pan across long lines. Press Esc to close the diff pane.
+files. Scroll with the wheel, or focus the diff and use `j`/`k` or Page Up/Page
+Down. Use the left and right arrows to pan across long lines. Press Esc to
+close the diff. With no diff open, Esc returns from Files to Repositories.
 
 The dashboard watches for changes and rescans every 30 seconds. Press `r` to
 request a scan or `q` to quit.

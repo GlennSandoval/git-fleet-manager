@@ -25,8 +25,9 @@ const USAGE: &str = "Usage: fleet-dash [--depth N] [DIRECTORY ...]
 Watch local Git repositories under one or more non-overlapping directories.
 Defaults to the current directory and a search depth of 2 (root = 0).
 
-Click a repository or use Up/Down or k/j to select it. Use [ and ] to select
-a file, then press Enter or click a file to open its diff.
+Press Tab to cycle panes, or 1 for Repositories, 2 for Files or 3 for an open Diff.
+Use Up/Down or k/j in the focused pane. Use [ and ] to select a file from
+any pane, then press Enter or click a file to open its diff.
 The wheel moves through repositories, files or diff lines under the pointer.
 In a diff, use j/k or PgUp/PgDn to scroll, Left/Right to pan and Esc to close.
 Press r to refresh or q to quit.";

@@ -293,6 +293,78 @@ fn one_visible_file_is_scrollable_and_widening_restores_the_full_list() {
 }
 
 #[test]
+fn tab_wraps_after_files_unless_a_diff_is_open() {
+    let mut app = Dashboard::default();
+    assert!(!app.key(KeyCode::Tab));
+    app.update(MonitorSnapshot {
+        repositories: vec![
+            repo(
+                "api",
+                Status {
+                    untracked: vec!["first".into(), "last".into()],
+                    ..Default::default()
+                },
+            ),
+            repo("web", Status::default()),
+        ],
+        ..Default::default()
+    });
+    app.key(KeyCode::Tab);
+    app.key(KeyCode::Down);
+    assert!(screen(&mut app, 34, 8).contains("› untracked  last"));
+    app.key(KeyCode::Tab);
+    app.key(KeyCode::Down);
+    assert!(screen(&mut app, 34, 8).contains("› web"));
+}
+
+#[test]
+fn numbered_lists_route_movement_and_keep_their_selection_across_resizes() {
+    let mut app = Dashboard::default();
+    app.update(MonitorSnapshot {
+        repositories: vec![
+            repo(
+                "api",
+                Status {
+                    untracked: vec!["first".into(), "last".into()],
+                    ..Default::default()
+                },
+            ),
+            repo("web", Status::default()),
+        ],
+        ..Default::default()
+    });
+    let view = screen(&mut app, 100, 24);
+    assert!(
+        view.contains("[1] Repositories") && view.contains("[2] Files"),
+        "{view}"
+    );
+    assert!(!view.contains("[3]") && !app.key(KeyCode::Char('3')));
+    app.key(KeyCode::Char('2'));
+    app.key(KeyCode::Down);
+    let view = screen(&mut app, 34, 8);
+    assert!(
+        view.contains("[2] Files") && view.contains("› untracked  last"),
+        "{view}"
+    );
+    app.key(KeyCode::Char('1'));
+    app.key(KeyCode::Char('2'));
+    let view = screen(&mut app, 100, 24);
+    assert!(
+        view.contains("› api") && view.contains("› untracked  last"),
+        "{view}"
+    );
+    app.key(KeyCode::Char('k'));
+    assert!(screen(&mut app, 34, 8).contains("› untracked  first"));
+    app.key(KeyCode::Char('1'));
+    app.key(KeyCode::Char('j'));
+    assert!(screen(&mut app, 34, 8).contains("› web"));
+    app.key(KeyCode::Char('2'));
+    app.key(KeyCode::Esc);
+    app.key(KeyCode::Up);
+    assert!(screen(&mut app, 34, 8).contains("› api"));
+}
+
+#[test]
 fn opens_the_selected_comparison_and_follows_the_file_across_refreshes() {
     use std::{fs, path::PathBuf, process::Command};
 
@@ -341,7 +413,7 @@ fn opens_the_selected_comparison_and_follows_the_file_across_refreshes() {
     let view = screen(&mut app, 80, 24);
     let heading = view.lines().next().unwrap();
     assert!(
-        heading.contains("Status") && heading.contains("Diff"),
+        heading.contains("Status") && heading.contains("[3] Diff"),
         "{view}"
     );
     assert!(
@@ -368,6 +440,19 @@ fn opens_the_selected_comparison_and_follows_the_file_across_refreshes() {
         "{view}"
     );
 
+    app.key(KeyCode::Char('2'));
+    app.key(KeyCode::Up);
+    app.diff.as_mut().unwrap().finish();
+    let view = screen(&mut app, 80, 24);
+    assert!(
+        view.contains("+removed") && view.contains("› staged     gone"),
+        "{view}"
+    );
+    app.key(KeyCode::Char('j'));
+    app.diff.as_mut().unwrap().finish();
+    assert!(screen(&mut app, 80, 24).contains("+on disk"));
+    app.key(KeyCode::Char('3'));
+
     app.key(KeyCode::Char(']'));
     app.diff.as_mut().unwrap().finish();
     let view = screen(&mut app, 80, 24);
@@ -391,6 +476,21 @@ fn opens_the_selected_comparison_and_follows_the_file_across_refreshes() {
         view.contains("› project") && !view.contains("diff --git"),
         "{view}"
     );
+    app.key(KeyCode::Char('1'));
+    let view = screen(&mut app, 34, 8);
+    for title in ["[1] Repositories", "[2] Files", "[3] Diff"] {
+        assert!(view.contains(title), "{view}");
+    }
+    assert!(!app.key(KeyCode::PageDown));
+    app.key(KeyCode::Tab);
+    assert!(!app.key(KeyCode::PageDown));
+    app.key(KeyCode::Tab);
+    app.key(KeyCode::Down);
+    assert!(screen(&mut app, 34, 8).contains("--- /dev/null"));
+    app.key(KeyCode::Tab);
+    assert!(!app.key(KeyCode::PageDown));
+    app.key(KeyCode::Char('3'));
+    assert!(!screen(&mut app, 34, 8).contains("diff --git"));
     for _ in 0..4 {
         app.key(KeyCode::PageDown);
     }

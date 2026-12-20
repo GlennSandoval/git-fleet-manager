@@ -12,18 +12,28 @@ use ratatui::{
     layout::{Constraint, Layout, Position, Rect},
     style::{Color, Stylize},
     text::{Line, Span},
-    widgets::{Block, Paragraph, Wrap},
+    widgets::{Block, Borders, Paragraph, Wrap},
 };
 
 #[derive(Default)]
 pub(super) struct Dashboard {
     snapshot: MonitorSnapshot,
     selected: usize,
+    active_list: ListPane,
     files: FileList,
     diff: Option<DiffView>,
     log: log::Log,
     clicked_row: Option<usize>,
     mouse_areas: MouseAreas,
+}
+
+const FILES_TITLE: &str = " [2] Files ";
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum ListPane {
+    #[default]
+    Repositories,
+    Files,
 }
 
 #[derive(Default)]
@@ -121,6 +131,7 @@ impl Dashboard {
         } else {
             self.files = FileList::default();
             self.diff = None;
+            self.active_list = ListPane::Repositories;
             self.clicked_row = None;
             self.selected = self.selected.min(repos.len().saturating_sub(1));
         }
@@ -133,7 +144,15 @@ impl Dashboard {
         self.select(next, None);
     }
 
+    fn focus_list(&mut self, list: ListPane) {
+        self.active_list = list;
+        if let Some(diff) = &mut self.diff {
+            diff.focused = false;
+        }
+    }
+
     fn select(&mut self, next: usize, clicked_row: Option<usize>) {
+        self.focus_list(ListPane::Repositories);
         if next != self.selected {
             self.selected = next;
             self.clicked_row = clicked_row;
@@ -149,18 +168,19 @@ impl Dashboard {
         };
         if next != self.files.selected && file_at(repo, next).is_some() {
             self.files.selected = next;
-            if self.diff.is_some() {
-                self.open_diff();
+            if let Some(diff) = &self.diff {
+                self.open_diff(diff.focused);
             }
         }
     }
 
-    fn open_diff(&mut self) {
+    fn open_diff(&mut self, focused: bool) {
         let Some(repo) = self.snapshot.repositories.get(self.selected) else {
             return;
         };
         if let Some((kind, path)) = file_at(repo, self.files.selected) {
             let mut diff = DiffView::default();
+            diff.focused = focused;
             diff.load(&repo.path, kind, path);
             self.diff = Some(diff);
         }
@@ -171,22 +191,38 @@ impl Dashboard {
     }
 
     pub(super) fn key(&mut self, key: KeyCode) -> bool {
-        if let Some(diff) = &mut self.diff {
-            if key == KeyCode::Esc {
-                self.diff = None;
-                return true;
+        match (key, self.diff.as_mut()) {
+            (KeyCode::Tab, _) if self.snapshot.repositories.is_empty() => return false,
+            (KeyCode::Tab, Some(diff)) if diff.focused => self.focus_list(ListPane::Repositories),
+            (KeyCode::Tab, _) if self.active_list == ListPane::Repositories => {
+                self.focus_list(ListPane::Files);
             }
-            if !matches!(key, KeyCode::Char('[' | ']')) {
-                return diff.key(key);
+            (KeyCode::Tab, Some(diff)) => diff.focused = true,
+            (KeyCode::Tab, None) => self.focus_list(ListPane::Repositories),
+            (KeyCode::Char('1'), _) => self.focus_list(ListPane::Repositories),
+            (KeyCode::Char('2'), _) if !self.snapshot.repositories.is_empty() => {
+                self.focus_list(ListPane::Files);
             }
-        }
-        match key {
-            KeyCode::Up | KeyCode::Char('k') => self.move_by(-1),
-            KeyCode::Down | KeyCode::Char('j') => self.move_by(1),
-            KeyCode::Char('[') => self.scroll_files(-1),
-            KeyCode::Char(']') => self.scroll_files(1),
-            KeyCode::Enter => self.open_diff(),
-            _ => return false,
+            (KeyCode::Char('3') | KeyCode::Enter, Some(diff)) => diff.focused = true,
+            (KeyCode::Enter, None) => self.open_diff(true),
+            (KeyCode::Esc, Some(_)) => self.diff = None,
+            (KeyCode::Esc, None) if self.active_list == ListPane::Files => {
+                self.focus_list(ListPane::Repositories);
+            }
+            (KeyCode::Char('['), _) => self.scroll_files(-1),
+            (KeyCode::Char(']'), _) => self.scroll_files(1),
+            (_, Some(diff)) if diff.focused => return diff.key(key),
+            _ => {
+                let delta = match key {
+                    KeyCode::Up | KeyCode::Char('k') => -1,
+                    KeyCode::Down | KeyCode::Char('j') => 1,
+                    _ => return false,
+                };
+                match self.active_list {
+                    ListPane::Repositories => self.move_by(delta),
+                    ListPane::Files => self.scroll_files(delta),
+                }
+            }
         }
         true
     }
@@ -198,7 +234,7 @@ impl Dashboard {
             MouseEventKind::Down(MouseButton::Left) if self.files.rows.contains(pos) => {
                 self.files.selected =
                     self.files.offset + usize::from(event.row - self.files.rows.y);
-                self.open_diff();
+                self.open_diff(true);
                 return true;
             }
             MouseEventKind::Down(MouseButton::Left) if rows.contains(pos) => {
@@ -266,16 +302,23 @@ impl Dashboard {
         if let Some(message) = warning {
             frame.render_widget(message.red(), alert);
         }
-        let keys = if self.diff.is_some() && area.width >= 64 {
-            " Esc close   [] file   j/k or wheel scroll   PgUp/PgDn   ←/→ pan"
+        let diff_focused = self.diff.as_ref().is_some_and(|diff| diff.focused);
+        let keys = if repos.is_empty() {
+            " r refresh  q quit"
+        } else if diff_focused && area.width >= 64 {
+            " Tab focus  j/k scroll  PgUp/PgDn  ←/→ pan  [] file  Esc close"
+        } else if diff_focused {
+            "Tab focus j/k scroll ←→ Esc close"
+        } else if self.diff.is_some() && area.width >= 58 {
+            " Tab focus  j/k move  [] file  Enter diff  Esc close"
         } else if self.diff.is_some() {
-            "Esc close  [] file  j/k scroll  ←→"
+            "Tab focus j/k move [] file Esc"
         } else if area.width >= 72 {
-            " j/k repo   [/] file   Enter or click: diff   r refresh   q quit"
+            " Tab focus  j/k move  [/] file  Enter or click: diff  r refresh  q quit"
         } else if area.width >= 50 {
-            " j/k repo  [] file  Enter diff  r refresh  q quit"
+            " Tab focus  j/k move  [] file  Enter diff  r  q"
         } else {
-            "j/k repo [] file Enter diff r q"
+            "Tab focus j/k move Enter diff r q"
         };
         frame.render_widget(keys.light_blue().bold(), footer);
         if usize::from(footer.width) >= keys.len() + 13 {
@@ -303,7 +346,10 @@ impl Dashboard {
             format!(" {dirty} dirty ").yellow(),
             format!("{stale} stale ").fg(if stale > 0 { Color::Red } else { Color::Gray }),
         ]);
-        let focused = self.diff.is_none();
+        let repos_focused = !diff_focused && self.active_list == ListPane::Repositories;
+        let files_focused = !diff_focused && self.active_list == ListPane::Files;
+        let repositories = panel(" [1] Repositories ", repos_focused);
+        let file_panel = panel(FILES_TITLE, files_focused);
         let (list, details, diff_area) = if body.width >= 80 && body.height >= 14 {
             let [sidebar, main] = Layout::horizontal([
                 Constraint::Length((body.width / 3).max(36)),
@@ -315,28 +361,36 @@ impl Dashboard {
                 sidebar_areas(sidebar, max_files, repos.len());
             draw_status(frame, status, repo);
             draw_commit(frame, commit, stash, repo);
-            draw_files(frame, files, repo, &mut self.files);
-            let block = panel(" Repositories ", focused)
-                .title_top(counts.right_aligned())
-                .title_bottom(
-                    Line::from(format!(" {} of {} ", self.selected + 1, repos.len()))
-                        .right_aligned(),
-                );
+            draw_files(frame, files, repo, &mut self.files, file_panel);
+            let block = repositories.title_bottom(counts).title_bottom(
+                Line::from(format!(" {} of {} ", self.selected + 1, repos.len())).right_aligned(),
+            );
             let rows = block.inner(list);
             frame.render_widget(block, list);
-            if focused {
+            if self.diff.is_none() {
                 self.log.draw(frame, main, repo);
             }
             (rows, files, main)
         } else {
-            let [header, body] =
-                Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(body);
-            frame.render_widget(
-                format!(" {} repos", repos.len()).light_green().bold(),
-                header,
-            );
-            frame.render_widget(counts.right_aligned(), header);
-            let diff_height = if focused { 0 } else { body.height.div_ceil(2) };
+            // Leave room for both list headings and one row in each when the diff is open.
+            let show_header = self.diff.is_none() || body.height >= 9;
+            let [header, body] = Layout::vertical([
+                Constraint::Length(u16::from(show_header)),
+                Constraint::Min(0),
+            ])
+            .areas(body);
+            if show_header {
+                frame.render_widget(
+                    format!(" {} repos", repos.len()).light_green().bold(),
+                    header,
+                );
+                frame.render_widget(counts.right_aligned(), header);
+            }
+            let diff_height = if self.diff.is_some() {
+                body.height.div_ceil(2).min(body.height - 4)
+            } else {
+                0
+            };
             let [top, diff] =
                 Layout::vertical([Constraint::Min(0), Constraint::Length(diff_height)]).areas(body);
             let rows = repos.len().min(usize::from((top.height / 2).max(2) - 1));
@@ -346,11 +400,8 @@ impl Dashboard {
                 Constraint::Min(0),
             ])
             .areas(top);
-            frame.render_widget(
-                panel(" Repositories ", focused).borders(ratatui::widgets::Borders::TOP),
-                title,
-            );
-            draw_details(frame, details, repo, &mut self.files);
+            frame.render_widget(repositories.borders(Borders::TOP), title);
+            draw_details(frame, details, repo, &mut self.files, file_panel);
             (list, details, diff)
         };
         if let Some(diff) = &mut self.diff {
@@ -381,9 +432,10 @@ fn panel<'a>(title: &'static str, focused: bool) -> Block<'a> {
     } else {
         Color::DarkGray
     };
+    let title = title.fg(colour);
     Block::bordered()
         .border_style(colour)
-        .title(title.fg(colour).bold())
+        .title(if focused { title.bold() } else { title })
 }
 
 fn file_count(status: &Status) -> usize {
@@ -540,8 +592,13 @@ fn file_counts(status: &Status) -> Vec<Span<'static>> {
     ]
 }
 
-fn draw_files(frame: &mut Frame, area: Rect, repo: &MonitoredRepository, list: &mut FileList) {
-    let mut block = panel(" Files ", false);
+fn draw_files(
+    frame: &mut Frame,
+    area: Rect,
+    repo: &MonitoredRepository,
+    list: &mut FileList,
+    mut block: Block<'_>,
+) {
     let inner = block.inner(area);
     let content = match &repo.summary.status {
         _ if repo.stale => Paragraph::new(
@@ -570,20 +627,28 @@ fn draw_files(frame: &mut Frame, area: Rect, repo: &MonitoredRepository, list: &
     frame.render_widget(content.block(block), area);
 }
 
-fn draw_details(frame: &mut Frame, area: Rect, repo: &MonitoredRepository, list: &mut FileList) {
-    let [path, info, files] = Layout::vertical([
+fn draw_details(
+    frame: &mut Frame,
+    area: Rect,
+    repo: &MonitoredRepository,
+    list: &mut FileList,
+    block: Block<'_>,
+) {
+    let [title, info, files] = Layout::vertical([
         Constraint::Length(1),
-        Constraint::Length(1),
+        Constraint::Length(u16::from(area.height > 2)),
         Constraint::Min(0),
     ])
     .areas(area);
-    let mut location = Line::from(format!("─ {}", repo.path.display()))
+    frame.render_widget(block.borders(Borders::TOP), title);
+    let location = Line::from(repo.path.to_string_lossy())
         .cyan()
-        .bold();
-    if location.width() > usize::from(path.width) {
-        location = location.right_aligned();
-    }
-    frame.render_widget(location, path);
+        .right_aligned();
+    let width = title.width - FILES_TITLE.len() as u16 - 1;
+    frame.render_widget(
+        location,
+        Rect::new(title.right() - width, title.y, width, 1),
+    );
     if let Some(error) = &repo.error {
         let message = format!("Stale: {error}");
         frame.render_widget(

@@ -37,6 +37,7 @@ impl Patch {
 
 #[derive(Default)]
 pub(super) struct DiffView {
+    pub(super) focused: bool,
     worker: Option<JoinHandle<io::Result<Patch>>>,
     patch: Option<io::Result<Patch>>,
     top: usize,
@@ -86,7 +87,7 @@ impl DiffView {
         if self.worker.as_ref().is_some_and(JoinHandle::is_finished) {
             self.finish();
         }
-        let mut block = super::panel(" Diff ", true).title_top(Line::from(vec![
+        let mut block = super::panel(" [3] Diff ", self.focused).title_top(Line::from(vec![
             " ".into(),
             kind.label(),
             " ".into(),
