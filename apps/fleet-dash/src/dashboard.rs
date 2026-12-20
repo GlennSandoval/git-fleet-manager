@@ -528,18 +528,10 @@ fn draw_repository(
         area.right() - label.right() - 3,
         1,
     );
-    let mut info = Line::default();
+    let mut info = Line::from(Span::raw(branch(repo)).cyan());
     if !matches!(repo.summary.upstream, Ok(None)) {
-        info.push_span(divergence(repo));
         info.push_span(" ");
-    }
-    info.push_span(Span::raw(branch(repo)).cyan());
-    if let Ok(Some(commit)) = &repo.summary.latest_commit {
-        let subject = Span::raw(commit.subject.as_str());
-        if info.width() + subject.width() < usize::from(details.width) {
-            info.push_span(" ");
-            info.push_span(subject);
-        }
+        info.push_span(divergence(repo));
     }
     frame.render_widget(info, details);
 }
