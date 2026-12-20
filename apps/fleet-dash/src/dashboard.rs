@@ -81,10 +81,11 @@ fn file_at(repo: &MonitoredRepository, index: usize) -> Option<(FileKind, &Path)
 
 #[derive(Default)]
 struct MouseAreas {
+    repositories: Rect,
     rows: Rect,
     first: usize,
     details: Rect,
-    diff: Rect,
+    main: Rect,
 }
 
 enum State {
@@ -243,15 +244,30 @@ impl Dashboard {
         let pos = Position::new(event.column, event.row);
         let rows = self.mouse_areas.rows;
         let delta = match event.kind {
-            MouseEventKind::Down(MouseButton::Left) if self.files.rows.contains(pos) => {
-                self.files.selected =
-                    self.files.offset + usize::from(event.row - self.files.rows.y);
-                self.open_diff(true);
-                return true;
-            }
-            MouseEventKind::Down(MouseButton::Left) if rows.contains(pos) => {
-                let row = usize::from(event.row - rows.y);
-                self.select(self.mouse_areas.first + row, Some(row));
+            MouseEventKind::Down(MouseButton::Left) => {
+                if self.mouse_areas.details.contains(pos) {
+                    self.focus_list(ListPane::Files);
+                    if self.files.rows.contains(pos) {
+                        self.files.selected =
+                            self.files.offset + usize::from(event.row - self.files.rows.y);
+                        self.open_diff(false);
+                    }
+                } else if rows.contains(pos) {
+                    let row = usize::from(event.row - rows.y);
+                    self.select(self.mouse_areas.first + row, Some(row));
+                } else if self.mouse_areas.repositories.contains(pos) {
+                    self.focus_list(ListPane::Repositories);
+                } else if self.mouse_areas.main.contains(pos) {
+                    if let Some(diff) = &mut self.diff {
+                        diff.focused = true;
+                    } else if self.history_visible {
+                        self.focus_list(ListPane::History);
+                    } else {
+                        return false;
+                    }
+                } else {
+                    return false;
+                }
                 return true;
             }
             MouseEventKind::ScrollUp => -1,
@@ -262,10 +278,11 @@ impl Dashboard {
             self.move_by(delta);
         } else if self.mouse_areas.details.contains(pos) {
             self.scroll_files(delta);
-        } else if self.mouse_areas.diff.contains(pos) {
-            if let Some(diff) = &mut self.diff {
-                diff.scroll(delta);
-            }
+        } else if self.mouse_areas.main.contains(pos) {
+            let Some(diff) = &mut self.diff else {
+                return false;
+            };
+            diff.scroll(delta);
         } else {
             return false;
         }
@@ -371,6 +388,7 @@ impl Dashboard {
             draw_status(frame, status, repo);
             draw_commit(frame, commit, repo);
             draw_files(frame, files, repo, &mut self.files, file_panel);
+            self.mouse_areas.repositories = list;
             let rows = repositories.inner(list);
             frame.render_widget(repositories, list);
             if self.diff.is_none() {
@@ -393,6 +411,7 @@ impl Dashboard {
                 Constraint::Min(0),
             ])
             .areas(top);
+            self.mouse_areas.repositories = title.union(list);
             frame.render_widget(repositories.borders(Borders::TOP), title);
             draw_details(frame, details, repo, &mut self.files, file_panel);
             (list, details, diff)
@@ -400,8 +419,8 @@ impl Dashboard {
         if let Some(diff) = &mut self.diff {
             let (kind, path) = file_at(repo, self.files.selected).unwrap();
             diff.draw(frame, diff_area, kind, path);
-            self.mouse_areas.diff = diff_area;
         }
+        self.mouse_areas.main = diff_area;
         let rows = repos.len().min(usize::from(list.height));
         // Keep the clicked row under the pointer instead of recentring the list.
         let anchor = self.clicked_row.unwrap_or(rows / 2).min(rows - 1);

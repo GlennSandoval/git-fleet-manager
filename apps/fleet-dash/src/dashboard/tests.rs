@@ -162,7 +162,9 @@ fn non_row_clicks_and_hidden_rows_cannot_change_selection() {
     });
     let view = screen(&mut app, 40, 10);
     let left = MouseEventKind::Down(MouseButton::Left);
-    for row in [0, 3, 9] {
+    app.mouse(mouse(left, 3, 3));
+    assert!(app.active_list == ListPane::Files);
+    for row in [0, 9] {
         app.mouse(mouse(left, 3, row));
         app.mouse(mouse(MouseEventKind::ScrollDown, 3, row));
     }
@@ -342,6 +344,11 @@ fn history_tabs_follow_focus_and_leave_files_selected() {
     assert_eq!(view.matches("Stash").count(), 1);
     assert!(view.lines().next().unwrap().contains("Log │ Stash"));
     assert!(!view.contains("No stashes"));
+    let left = MouseEventKind::Down(MouseButton::Left);
+    app.mouse(mouse(left, 99, 0));
+    assert!(app.active_list == ListPane::History);
+    app.mouse(mouse(left, 0, app.mouse_areas.repositories.y));
+    assert!(app.active_list == ListPane::Repositories);
     app.key(KeyCode::Tab);
     app.key(KeyCode::Char(']'));
     app.key(KeyCode::Tab);
@@ -484,6 +491,9 @@ fn opens_the_selected_comparison_and_follows_the_file_across_refreshes() {
         "{view}"
     );
 
+    assert!(app.active_list == ListPane::Files && !app.diff.as_ref().unwrap().focused);
+    app.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 79, 0));
+    assert!(app.diff.as_ref().unwrap().focused);
     app.key(KeyCode::Char('2'));
     app.key(KeyCode::Up);
     app.diff.as_mut().unwrap().finish();
