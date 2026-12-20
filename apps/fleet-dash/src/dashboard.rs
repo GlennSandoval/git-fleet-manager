@@ -151,6 +151,12 @@ impl Dashboard {
         self.select(next, None);
     }
 
+    fn scroll_repositories(&mut self, delta: isize) {
+        let row = self.selected.saturating_sub(self.mouse_areas.first);
+        self.move_by(delta);
+        self.clicked_row = Some(row);
+    }
+
     fn focus_list(&mut self, list: ListPane) {
         self.active_list = list;
         if let Some(diff) = &mut self.diff {
@@ -232,6 +238,15 @@ impl Dashboard {
             (KeyCode::Char('['), _) => self.scroll_files(-1),
             (KeyCode::Char(']'), _) => self.scroll_files(1),
             (_, Some(diff)) if diff.focused => return diff.key(key),
+            (KeyCode::PageUp | KeyCode::PageDown, _)
+                if self.active_list == ListPane::Repositories =>
+            {
+                let page = self.mouse_areas.rows.height as isize;
+                if page == 0 || page as usize >= self.snapshot.repositories.len() {
+                    return false;
+                }
+                self.scroll_repositories(if key == KeyCode::PageUp { -page } else { page });
+            }
             _ => {
                 let delta = match key {
                     KeyCode::Up | KeyCode::Char('k') => -1,
@@ -283,7 +298,7 @@ impl Dashboard {
             _ => return false,
         };
         if rows.contains(pos) {
-            self.move_by(delta);
+            self.scroll_repositories(delta);
         } else if self.mouse_areas.details.contains(pos) {
             self.scroll_files(delta);
         } else if self.mouse_areas.main.contains(pos) {
@@ -465,7 +480,8 @@ fn sidebar_areas(area: Rect, max_files: usize, repos: usize) -> [Rect; 3] {
     // Size Files for the fleet so selecting a different repo does not move the rows.
     let extra = usize::from(area.height - 9);
     let spare = extra.saturating_sub(repos.saturating_sub(1));
-    let files = max_files.saturating_sub(1).min(spare.max(extra / 2)) as u16;
+    let files = max_files.saturating_sub(1).min(spare.max(extra / 2));
+    let files = (files + 2).min(extra.saturating_sub(1).max(files)) as u16;
     Layout::vertical([
         Constraint::Min(3),
         Constraint::Length(3 + files),

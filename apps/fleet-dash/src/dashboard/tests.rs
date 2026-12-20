@@ -90,6 +90,29 @@ fn clicking_a_scrolled_row_accounts_for_warnings_and_keeps_it_under_the_pointer(
 }
 
 #[test]
+fn wheel_and_page_keys_scroll_repository_rows() {
+    let mut app = Dashboard::default();
+    app.update(MonitorSnapshot {
+        repositories: (0..20)
+            .map(|i| repo(&format!("project-{i}"), Status::default()))
+            .collect(),
+        ..Default::default()
+    });
+    let view = screen(&mut app, 100, 17);
+    let rows = view.lines().filter(|line| line.contains("→ main")).count();
+    assert!(rows > 1);
+    app.mouse(mouse(MouseEventKind::ScrollDown, 2, 1));
+    let view = screen(&mut app, 100, 17);
+    assert!(view.lines().nth(1).unwrap().contains("› project-1 "));
+    app.key(KeyCode::PageDown);
+    let view = screen(&mut app, 100, 17);
+    let next = format!("› project-{} ", rows + 1);
+    assert!(view.lines().nth(1).unwrap().contains(&next), "{view}");
+    app.key(KeyCode::PageUp);
+    assert!(screen(&mut app, 100, 17).contains("› project-1 "));
+}
+
+#[test]
 fn clicking_between_dirty_and_clean_repositories_keeps_the_sidebar_under_the_pointer() {
     let mut app = Dashboard::default();
     app.update(MonitorSnapshot {
