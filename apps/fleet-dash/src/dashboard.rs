@@ -392,7 +392,7 @@ impl Dashboard {
                 .map(|repo| file_count(repo.summary.status.as_ref().unwrap()))
                 .max()
                 .unwrap_or_default();
-            let [files, list, commit] = sidebar_areas(sidebar, max_files, repos.len());
+            let [list, files, commit] = sidebar_areas(sidebar, max_files, repos.len());
             draw_commit(frame, commit, repo);
             draw_files(frame, files, repo, &mut self.files, file_panel);
             self.mouse_areas.repositories = list;
@@ -467,8 +467,8 @@ fn sidebar_areas(area: Rect, max_files: usize, repos: usize) -> [Rect; 3] {
     let spare = extra.saturating_sub(repos.saturating_sub(1));
     let files = max_files.saturating_sub(1).min(spare.max(extra / 2)) as u16;
     Layout::vertical([
-        Constraint::Length(3 + files),
         Constraint::Min(3),
+        Constraint::Length(3 + files),
         Constraint::Length(3),
     ])
     .areas(area)

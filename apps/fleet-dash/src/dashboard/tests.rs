@@ -464,7 +464,7 @@ fn opens_the_selected_comparison_and_follows_the_file_across_refreshes() {
     let view = screen(&mut app, 80, 24);
     let heading = view.lines().next().unwrap();
     assert!(
-        heading.contains("[2] Files") && heading.contains("[3] Diff"),
+        heading.contains("[1] Repositories") && heading.contains("[3] Diff"),
         "{view}"
     );
     assert!(
