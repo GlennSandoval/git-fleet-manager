@@ -517,15 +517,15 @@ fn draw_repository(
     }
     frame.render_widget(name, label);
     let tree = match state(repo) {
-        State::Stale => "stale".red(),
-        State::Dirty => "dirty".yellow(),
-        State::Clean => "clean".green(),
+        State::Stale => "-".gray(),
+        State::Dirty => "*".yellow(),
+        State::Clean => "●".green(),
     };
     frame.render_widget(Line::from(tree).right_aligned(), area);
     let details = Rect::new(
         label.right() + 1,
         area.y,
-        area.right() - label.right() - 7,
+        area.right() - label.right() - 3,
         1,
     );
     let mut info = Line::default();

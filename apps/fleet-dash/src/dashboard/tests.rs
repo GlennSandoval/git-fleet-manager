@@ -181,6 +181,32 @@ fn non_row_clicks_and_hidden_rows_cannot_change_selection() {
 }
 
 #[test]
+fn repository_rows_show_coloured_status_indicators() {
+    let mut app = Dashboard::default();
+    let mut stale = repo("old", Status::default());
+    stale.stale = true;
+    let dirty = Status {
+        untracked: vec!["new.txt".into()],
+        ..Default::default()
+    };
+    app.update(MonitorSnapshot {
+        repositories: vec![repo("api", Status::default()), repo("web", dirty), stale],
+        ..Default::default()
+    });
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    terminal.draw(|f| app.draw(f, false)).unwrap();
+    let rows = app.mouse_areas.rows;
+    for (y, (symbol, colour)) in (rows.y..).zip([
+        ("●", Color::Green),
+        ("*", Color::Yellow),
+        ("-", Color::Gray),
+    ]) {
+        let cell = &terminal.backend().buffer()[(rows.right() - 1, y)];
+        assert_eq!((cell.symbol(), cell.fg), (symbol, colour));
+    }
+}
+
+#[test]
 fn stale_data_is_not_presented_as_clean() {
     let mut app = Dashboard::default();
     let mut old = repo(
