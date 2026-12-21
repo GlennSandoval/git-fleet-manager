@@ -6,7 +6,7 @@ fleets of local Git repositories. Use `fleet-dash` to watch repositories or
 
 ## Watch a fleet with fleet-dash
 
-Run this read-only dashboard in a terminal pane beside your coding agent.
+Run the dashboard in a terminal pane beside your coding agent.
 With Rust and Git installed, run from the workspace root:
 
 ```sh
@@ -21,9 +21,25 @@ Use `--depth N` to change the search depth (default `2`, root `0`).
 
 Stale repositories appear first, then dirty working trees, then clean trees
 with outgoing or incoming commits. `↑` and `↓` count commits ahead of and
-behind the locally known upstream. The dashboard does not fetch. `none` means
-there is no upstream. Stale rows may show older data and do not count towards
-the dirty total.
+behind the locally known upstream. `none` means there is no upstream. Stale
+rows may show older data and do not count towards the dirty total.
+
+By default, `fleet-dash` runs `git fetch --all` in the background when it
+discovers a repository with a remote and every 15 minutes afterwards. This
+updates remote-tracking refs without pulling changes into the working tree or
+overwriting `FETCH_HEAD`. Fetches can contact the network and run configured
+Git helpers, so watch only repositories you trust. If a fetch fails, select
+the repository to see the warning. The dashboard retries on the next interval.
+
+To change the interval, set `fetch_interval_minutes` to a positive whole
+number in `~/.config/fleet-dash/config.toml` and restart `fleet-dash`.
+Set `auto_fetch = false` to disable fetching and keep local monitoring.
+The defaults are:
+
+```toml
+auto_fetch = true
+fetch_interval_minutes = 15
+```
 
 Click a repository row to select it. Use the mouse wheel over the repository
 list to change the selection or over the files to select a changed file.
@@ -78,7 +94,7 @@ Set `difftastic = true` or omit the setting to restore automatic detection.
 The file is optional. Invalid settings stop startup with an error.
 
 The dashboard watches for changes and rescans every 30 seconds. Press `r` to
-request a scan or `q` to quit.
+request a local scan without forcing a fetch, or `q` to quit.
 
 ## Libraries
 

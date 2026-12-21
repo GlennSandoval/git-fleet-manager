@@ -3,6 +3,7 @@ mod log;
 
 use std::{borrow::Cow, path::Path, sync::Arc};
 
+use crate::fetch::AutoFetch;
 use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
 use diff::DiffView;
 use fleet_core::{Head, Status};
@@ -18,6 +19,7 @@ use ratatui::{
 #[derive(Default)]
 pub(super) struct Dashboard {
     snapshot: MonitorSnapshot,
+    fetch: Option<AutoFetch>,
     selected: usize,
     active_list: ListPane,
     files: FileList,
@@ -115,11 +117,15 @@ impl Dashboard {
     pub(super) fn new(config: crate::config::Config) -> Self {
         Self {
             difftastic: config.difftastic && diff::has_difftastic(),
+            fetch: AutoFetch::new(&config),
             ..Self::default()
         }
     }
 
     pub(super) fn update(&mut self, snapshot: MonitorSnapshot) {
+        if let Some(fetch) = &mut self.fetch {
+            fetch.tick(&snapshot.repositories, std::time::Instant::now());
+        }
         let previous = self.snapshot.repositories.get(self.selected);
         let repos = &snapshot.repositories;
         let next = previous.and_then(|old| repos.iter().position(|repo| repo.id == old.id));
@@ -344,6 +350,13 @@ impl Dashboard {
                     .watcher_error
                     .as_ref()
                     .map(|e| format!("Watch error: {e}"))
+            })
+            .or_else(|| {
+                let repo = repos.get(self.selected)?;
+                self.fetch
+                    .as_ref()?
+                    .failed(repo)
+                    .then(|| format!("Fetch failed: {}", repo.path.display()))
             });
         self.wide_available = !repos.is_empty()
             && area.width >= 80

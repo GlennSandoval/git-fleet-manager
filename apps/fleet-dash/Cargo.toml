@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+fleet-actions = { path = "../../crates/fleet-actions" }
 fleet-core.workspace = true
 fleet-watch = { path = "../../crates/fleet-watch" }
 crossterm = "0.28"

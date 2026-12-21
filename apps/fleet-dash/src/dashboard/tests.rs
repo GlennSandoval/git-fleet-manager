@@ -664,6 +664,59 @@ impl Drop for TempRepo {
 }
 
 #[test]
+fn fetch_retries_a_failed_remote_only_after_the_configured_interval() {
+    use std::time::{Duration, Instant};
+
+    let local = TempRepo::new("fetch-local");
+    local.git(&["config", "user.name", "Test"]);
+    local.git(&["config", "user.email", "test@example.com"]);
+    local.git(&["commit", "--allow-empty", "-qm", "local"]);
+    local.git(&["branch", "-M", "main"]);
+    local.git(&["remote", "add", "team", "./missing"]);
+    let mut entry = repo("local", Status::default());
+    entry.path = local.0.clone();
+    Arc::get_mut(&mut entry.summary).unwrap().remotes = fleet_core::remotes(&local.0);
+    let config = toml::from_str("difftastic = false\nfetch_interval_minutes = 2").unwrap();
+    let mut app = Dashboard::new(config);
+    app.update(MonitorSnapshot {
+        repositories: vec![entry],
+        ..Default::default()
+    });
+
+    let now = Instant::now();
+    let repos = &app.snapshot.repositories;
+    let fetch = app.fetch.as_mut().unwrap();
+    while !fetch.failed(&repos[0]) {
+        assert!(now.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(10));
+        fetch.tick(repos, now);
+    }
+    assert!(screen(&mut app, 100, 24).contains("Fetch failed:"));
+
+    let remote = TempRepo::new("fetch-team");
+    remote.git(&["config", "user.name", "Test"]);
+    remote.git(&["config", "user.email", "test@example.com"]);
+    remote.git(&["commit", "--allow-empty", "-qm", "remote"]);
+    remote.git(&["branch", "-M", "main"]);
+    local.git(&["remote", "set-url", "team", remote.0.to_str().unwrap()]);
+    local.git(&["config", "branch.main.remote", "team"]);
+    local.git(&["config", "branch.main.merge", "refs/heads/main"]);
+    let repos = &app.snapshot.repositories;
+    let fetch = app.fetch.as_mut().unwrap();
+    fetch.tick(repos, now + Duration::from_secs(119));
+    assert!(fetch.failed(&repos[0]));
+    let due = now + Duration::from_secs(120);
+    fetch.tick(repos, due);
+    while !matches!(fleet_core::upstream(&local.0), Ok(Some(up)) if up.behind == 1) {
+        assert!(now.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(10));
+        fetch.tick(repos, due);
+        assert!(!fetch.failed(&repos[0]));
+    }
+    assert!(!screen(&mut app, 100, 24).contains("Fetch failed:"));
+}
+
+#[test]
 fn stash_refresh_keeps_rows_visible_until_the_replacement_is_ready() {
     let temp = TempRepo::new("stash");
     temp.git(&["config", "user.name", "Test"]);

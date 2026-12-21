@@ -1,14 +1,20 @@
-use std::{env, fs, io, path::PathBuf};
+use std::{env, fs, io, num::NonZeroU32, path::PathBuf};
 
 #[derive(serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Config {
     pub difftastic: bool,
+    pub auto_fetch: bool,
+    pub fetch_interval_minutes: NonZeroU32,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { difftastic: true }
+        Self {
+            difftastic: true,
+            auto_fetch: true,
+            fetch_interval_minutes: NonZeroU32::new(15).unwrap(),
+        }
     }
 }
 
@@ -41,6 +47,21 @@ pub(super) fn load() -> io::Result<Config> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fetch_settings_require_a_boolean_and_positive_whole_minutes() {
+        let defaults = toml::from_str::<Config>("difftastic = false").unwrap();
+        assert!(defaults.auto_fetch);
+        assert_eq!(defaults.fetch_interval_minutes.get(), 15);
+        let custom =
+            toml::from_str::<Config>("auto_fetch = false\nfetch_interval_minutes = 3").unwrap();
+        assert!(!custom.auto_fetch);
+        assert_eq!(custom.fetch_interval_minutes.get(), 3);
+        assert!(toml::from_str::<Config>("auto_fetch = 0").is_err());
+        for value in ["0", "-1", "0.5", "'5'"] {
+            assert!(toml::from_str::<Config>(&format!("fetch_interval_minutes = {value}")).is_err());
+        }
+    }
 
     #[test]
     fn difftastic_is_opt_out_and_requires_a_boolean() {

@@ -1,5 +1,6 @@
 mod config;
 mod dashboard;
+mod fetch;
 
 use std::{
     env, io,
@@ -25,6 +26,8 @@ const USAGE: &str = "Usage: fleet-dash [--depth N] [DIRECTORY ...]
 
 Watch local Git repositories under one or more non-overlapping directories.
 Defaults to the current directory and a search depth of 2 (root = 0).
+Fetches remotes on discovery and every 15 minutes by default.
+Set auto_fetch = false or change fetch_interval_minutes in ~/.config/fleet-dash/config.toml.
 
 Press l to cycle through wide, compact and split layouts when space allows.
 Press Tab to cycle panes, or 1 for Repositories, 2 for Files or 3 for Log/Stash or Diff.

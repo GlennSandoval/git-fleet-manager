@@ -183,6 +183,7 @@ name = "fleet-actions"
 version = "0.1.0"
 dependencies = [
  "fleet-core",
+ "libc",
 ]
 
 [[package]]
@@ -194,6 +195,7 @@ name = "fleet-dash"
 version = "0.1.0"
 dependencies = [
  "crossterm",
+ "fleet-actions",
  "fleet-core",
  "fleet-watch",
  "ratatui",

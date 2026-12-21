@@ -6,3 +6,6 @@ rust-version.workspace = true
 
 [dependencies]
 fleet-core.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

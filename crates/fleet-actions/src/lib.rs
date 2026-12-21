@@ -1,11 +1,13 @@
 //! Explicitly confirmed, independent Git actions on local working trees.
 //!
-//! Pull can access the network and run Git hooks and configured helpers. Git's
+//! Pull and fetch can access the network and run Git hooks and helpers. Git's
 //! terminal credential prompts are disabled, but external helpers may have
 //! their own interaction or side effects. Confirmation is the application's
 //! responsibility; preflights can race other processes and do not make a fleet
 //! operation transactional.
 
+/// Background fetches of configured remotes.
+pub mod fetch;
 /// Confirmed staging and unstaging operations.
 pub mod staging;
 /// Confirmed repository workflow operations.
@@ -165,19 +167,25 @@ fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, String> {
     }
 }
 
-fn git<I, S>(path: &Path, args: I) -> Result<Vec<u8>, String>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<OsStr>,
-{
+fn git_command(path: &Path) -> Command {
     let mut command = Command::new("git");
-    command.arg("-C").arg(path).args(args)
+    command.arg("-C").arg(path)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "Never")
         .env("SSH_ASKPASS_REQUIRE", "never")
         .env_remove("GIT_DIR").env_remove("GIT_WORK_TREE")
         .env_remove("GIT_COMMON_DIR").env_remove("GIT_INDEX_FILE")
-        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        .stdin(Stdio::null());
+    command
+}
+
+fn git<I, S>(path: &Path, args: I) -> Result<Vec<u8>, String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let mut command = git_command(path);
+    command.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn().map_err(|e| e.to_string())?;
     let mut stderr = child.stderr.take().expect("piped stderr");
     let reader = std::thread::spawn(move || -> io::Result<Vec<u8>> {
