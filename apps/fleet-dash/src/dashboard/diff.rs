@@ -151,7 +151,7 @@ impl DiffView {
                     .skip(self.top)
                     .take(height)
                     .map(if patch.difftastic {
-                        difft_line
+                        ansi_line
                     } else {
                         diff_line
                     })
@@ -167,7 +167,7 @@ impl DiffView {
     }
 }
 
-fn difft_line(mut text: &str) -> Line<'_> {
+pub(super) fn ansi_line(mut text: &str) -> Line<'_> {
     let mut line = Line::default();
     let mut style = Style::default();
     while let Some((before, rest)) = text.split_once("\x1b[") {
@@ -180,7 +180,8 @@ fn difft_line(mut text: &str) -> Line<'_> {
             text = rest;
             continue;
         };
-        for code in rest[..rest.len() - end.len()].split(';') {
+        let mut codes = rest[..rest.len() - end.len()].split(';');
+        while let Some(code) = codes.next() {
             style = match code {
                 "" | "0" => Style::default(),
                 "1" => style.bold(),
@@ -190,7 +191,24 @@ fn difft_line(mut text: &str) -> Line<'_> {
                 "22" => style.not_bold().not_dim(),
                 "23" => style.not_italic(),
                 "24" => style.not_underlined(),
+                "38" | "48" => {
+                    let mut number = || codes.next()?.parse::<u8>().ok();
+                    let colour = match number() {
+                        Some(5) => number().map(Color::Indexed),
+                        Some(2) => match (number(), number(), number()) {
+                            (Some(r), Some(g), Some(b)) => Some(Color::Rgb(r, g, b)),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    match colour {
+                        Some(c) if code == "38" => style.fg(c),
+                        Some(c) => style.bg(c),
+                        None => style,
+                    }
+                }
                 "39" => style.fg(Color::Reset),
+                "49" => style.bg(Color::Reset),
                 _ => match code.parse::<u8>() {
                     Ok(n @ 30..=37) => style.fg(Color::Indexed(n - 30)),
                     Ok(n @ 90..=97) => style.fg(Color::Indexed(n - 90 + 8)),
@@ -207,8 +225,21 @@ fn difft_line(mut text: &str) -> Line<'_> {
 }
 
 #[test]
+fn markdown_colours_do_not_turn_colour_components_into_modifiers() {
+    let line = ansi_line("\x1b[38;2;1;2;3mLeaf\x1b[0m\x1b[38;5;228;48;5;63;1mGlow");
+    assert_eq!(line.spans[0].style, Style::new().fg(Color::Rgb(1, 2, 3)));
+    assert_eq!(
+        line.spans[1].style,
+        Style::new()
+            .fg(Color::Indexed(228))
+            .bg(Color::Indexed(63))
+            .bold()
+    );
+}
+
+#[test]
 fn difftastic_colours_reset_and_other_controls_stay_visible() {
-    let line = difft_line("\x1b[91;1mold\x1b[0m → \x1b[92mnew\x1b[2J");
+    let line = ansi_line("\x1b[91;1mold\x1b[0m → \x1b[92mnew\x1b[2J");
     assert_eq!(line.to_string(), "old → new\\u{1b}[2J");
     assert_eq!(
         line.spans[0].style,

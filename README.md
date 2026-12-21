@@ -45,22 +45,29 @@ Click a repository row to select it. Use the mouse wheel over the repository
 list to change the selection or over the files to select a changed file.
 
 In wide mode, the left column shows the fleet and the selected repository's
-files. The right pane has two tabs: Log shows recent commits and Stash lists
-the selected repository's stashes, newest first.
+files. The right pane has three tabs: Log shows recent commits, Stash lists
+stashes newest first, and README shows the working tree's root `README.md`
+if present. `fleet-dash` tries `leaf`, then `glow`, then `bat` on your
+`PATH`. Leaf and Glow render Markdown, while bat highlights the Markdown
+source. If none works, the tab shows plain text.
+To skip all three tools and always show plain text,
+set `render_markdown = false` in `~/.config/fleet-dash/config.toml`
+and restart `fleet-dash`. Set it to `true` or omit it to restore rendering.
+
 Press `l` (lowercase L) to cycle through wide, compact and split layouts.
-Compact mode stacks Repositories, Files and Log/Stash from top to bottom.
+Compact mode stacks Repositories, Files and Log/Stash/README from top to bottom.
 Split mode puts Repositories on the left third of the top row and Files on
-the right two thirds. Log/Stash spans the full width below them.
+the right two thirds. Log/Stash/README spans the full width below them.
 Narrow or short terminals always use compact mode. When you enlarge the
 terminal, the dashboard restores your choice for this session.
 
 Press Tab to cycle through visible panes, or press `1` for Repositories,
-`2` for Files or `3` for Log/Stash or an open Diff. The green border marks
+`2` for Files or `3` for Log/Stash/README or an open Diff. The green border marks
 the focused pane. The selected tab stays green when you move focus away.
-Click Log or Stash to select that tab, or press `[` or `]` when the pane
-has focus.
-Log shows one commit per row. Use the left and right arrow keys to scroll
-horizontally.
+Click a tab or press `[` or `]` to select the previous or next tab when the
+pane has focus. Scroll the README with the mouse wheel, `j`/`k`, the down
+and up arrows, or Page Down/Page Up. Use the left and right arrow keys to
+scroll horizontally in Log or README.
 In other panes, `[` and `]` select the previous or next file. Use `j`/`k` or
 the down and up arrows to move through repositories or files. Switching
 focus leaves the diff open.
@@ -69,7 +76,7 @@ The Repositories and Files borders show the selected row and total, for
 example `3 of 12`. A `▐` on the right border shows your scroll position in
 a list or diff when there are more rows than fit on screen.
 
-Click a file or press Enter to open its diff in the Log/Stash pane. Use `[`/`]`
+Click a file or press Enter to open its diff in the Log/Stash/README pane. Use `[`/`]`
 or click another file to switch diffs. Staged rows compare the index with
 `HEAD`; unstaged rows compare the working tree with the index. A file
 can appear in both groups. Deleted files show removed lines, and untracked
@@ -77,7 +84,7 @@ files show additions without staging them. Git may show a summary for binary
 files. Scroll with the wheel, or focus the diff and use `j`/`k` or Page Up/Page
 Down. Use the left and right arrows to pan across long lines. Press Esc to
 close the diff. With no diff open, Esc returns to Repositories from Files
-or Log/Stash.
+or Log/Stash/README.
 
 By default, `fleet-dash` checks whether `difft -V` identifies Difftastic on
 your `PATH` at startup. If so, it shows inline Difftastic diffs. Otherwise,

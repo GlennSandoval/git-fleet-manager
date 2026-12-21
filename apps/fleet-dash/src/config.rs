@@ -4,6 +4,7 @@ use std::{env, fs, io, num::NonZeroU32, path::PathBuf};
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Config {
     pub difftastic: bool,
+    pub render_markdown: bool,
     pub auto_fetch: bool,
     pub fetch_interval_minutes: NonZeroU32,
 }
@@ -12,6 +13,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             difftastic: true,
+            render_markdown: true,
             auto_fetch: true,
             fetch_interval_minutes: NonZeroU32::new(15).unwrap(),
         }
@@ -61,6 +63,12 @@ mod tests {
         for value in ["0", "-1", "0.5", "'5'"] {
             assert!(toml::from_str::<Config>(&format!("fetch_interval_minutes = {value}")).is_err());
         }
+    }
+
+    #[test]
+    fn markdown_rendering_is_opt_out_and_requires_a_boolean() {
+        assert!(toml::from_str::<Config>("").unwrap().render_markdown);
+        assert!(toml::from_str::<Config>("render_markdown = 'false'").is_err());
     }
 
     #[test]

@@ -1,6 +1,7 @@
 use std::{
-    io,
-    path::PathBuf,
+    fs, io,
+    path::{Path, PathBuf},
+    process::Command,
     thread::{self, JoinHandle},
 };
 
@@ -14,14 +15,30 @@ use ratatui::{
     widgets::Paragraph,
 };
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Tab {
+    #[default]
+    Log,
+    Stash,
+    Readme,
+}
+
+const TABS: [(Tab, &str); 3] = [
+    (Tab::Log, "Log"),
+    (Tab::Stash, "Stash"),
+    (Tab::Readme, "README"),
+];
+
 #[derive(Default)]
 pub(super) struct Log {
     path: PathBuf,
     head: String,
-    showing_stashes: bool,
-    stashes_dirty: bool,
-    log_tab: Rect,
-    stash_tab: Rect,
+    tab: Tab,
+    dirty: bool,
+    tabs: [Rect; TABS.len()],
+    renderers: [Option<Renderer>; RENDERERS.len()],
+    readme_width: u16,
+    top: usize,
     left: u16,
     worker: Option<JoinHandle<io::Result<Entries>>>,
     entries: Option<io::Result<Entries>>,
@@ -30,37 +47,169 @@ pub(super) struct Log {
 enum Entries {
     Commits(Vec<Commit>),
     Stashes(Vec<Stash>),
+    Readme {
+        text: String,
+        lines: usize,
+        rendered: bool,
+    },
+}
+
+#[derive(Clone, Copy)]
+enum Renderer {
+    Leaf,
+    Glow,
+    Bat,
+}
+
+const RENDERERS: [Renderer; 3] = [Renderer::Leaf, Renderer::Glow, Renderer::Bat];
+
+impl Renderer {
+    fn command(self) -> &'static str {
+        match self {
+            Self::Leaf => "leaf",
+            Self::Glow => "glow",
+            Self::Bat => "bat",
+        }
+    }
+
+    fn available(&self) -> bool {
+        Command::new(self.command())
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| {
+                output.status.success()
+                    && output.stdout.split(u8::is_ascii_whitespace).next()
+                        == Some(self.command().as_bytes())
+            })
+    }
+
+    fn render(self, file: &Path, width: u16) -> Option<String> {
+        let colour = std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty());
+        let mut command = Command::new(self.command());
+        match self {
+            Self::Leaf => {
+                let mode = if colour { "ansi" } else { "plain" };
+                command.arg("--inline").arg(format!("{mode}:{width}"));
+            }
+            Self::Glow => {
+                command
+                    .args([
+                        "--images=false",
+                        "-s",
+                        if colour { "dark" } else { "ascii" },
+                    ])
+                    .arg("-w")
+                    .arg(width.to_string())
+                    .arg("-");
+            }
+            Self::Bat => {
+                command
+                    .args([
+                        "--paging=never",
+                        "--style=plain",
+                        "--language=md",
+                        "--wrap=character",
+                        if colour {
+                            "--color=always"
+                        } else {
+                            "--color=never"
+                        },
+                    ])
+                    .arg(format!("--terminal-width={width}"));
+            }
+        }
+        let output = command.stdin(fs::File::open(file).ok()?).output().ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let mut text = String::from_utf8(output.stdout).ok()?;
+        if text.trim().is_empty() {
+            return None;
+        }
+        // Glow wraps links in OSC 8 sequences, which aren't part of the visible label.
+        if text.contains("\x1b]8;") {
+            let mut visible = String::with_capacity(text.len());
+            let mut rest = text.as_str();
+            while let Some((prefix, link)) = rest.split_once("\x1b]8;") {
+                visible.push_str(prefix);
+                rest = link.split_once('\x07')?.1;
+            }
+            visible.push_str(rest);
+            text = visible;
+        }
+        Some(text)
+    }
+}
+
+fn readme(
+    root: PathBuf,
+    width: u16,
+    renderers: [Option<Renderer>; RENDERERS.len()],
+) -> io::Result<Entries> {
+    let file = root.join("README.md");
+    if !fs::symlink_metadata(&file)?.is_file() {
+        return Err(io::Error::other("Not a regular file"));
+    }
+    let rendered = renderers
+        .into_iter()
+        .flatten()
+        .find_map(|renderer| renderer.render(&file, width));
+    let (text, rendered) = match rendered {
+        Some(text) => (text, true),
+        None => (fs::read_to_string(file)?, false),
+    };
+    Ok(Entries::Readme {
+        lines: text.lines().count(),
+        text,
+        rendered,
+    })
 }
 
 impl Log {
+    pub(super) fn new() -> Self {
+        Self {
+            renderers: RENDERERS.map(|r| r.available().then_some(r)),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn pan(&mut self, delta: i16) -> bool {
-        if self.showing_stashes {
+        if self.tab == Tab::Stash {
             return false;
         }
         self.left = self.left.saturating_add_signed(delta);
         true
     }
 
-    pub(super) fn switch_tab(&mut self) {
-        self.showing_stashes = !self.showing_stashes;
-        self.path.clear();
+    pub(super) fn scroll(&mut self, delta: isize) -> bool {
+        if self.tab != Tab::Readme {
+            return false;
+        }
+        self.top = self.top.saturating_add_signed(delta);
+        true
+    }
+
+    fn select(&mut self, tab: Tab) {
+        if self.tab != tab {
+            self.tab = tab;
+            self.path.clear();
+        }
+    }
+
+    pub(super) fn switch_tab(&mut self, forward: bool) {
+        let index = TABS.iter().position(|&(tab, _)| tab == self.tab).unwrap();
+        let step = if forward { 1 } else { TABS.len() - 1 };
+        self.select(TABS[(index + step) % TABS.len()].0);
     }
 
     pub(super) fn click_tab(&mut self, pos: Position) {
-        let inactive = if self.showing_stashes {
-            self.log_tab
-        } else {
-            self.stash_tab
-        };
-        if inactive.contains(pos) {
-            self.switch_tab();
+        if let Some(index) = self.tabs.iter().position(|area| area.contains(pos)) {
+            self.select(TABS[index].0);
         }
     }
 
-    pub(super) fn invalidate_stashes(&mut self) {
-        if self.showing_stashes {
-            self.stashes_dirty = true;
-        }
+    pub(super) fn invalidate(&mut self) {
+        self.dirty = true;
     }
 
     pub(super) fn pending(&self) -> bool {
@@ -90,22 +239,19 @@ impl Log {
         repo: &MonitoredRepository,
         focused: bool,
     ) {
-        let tab = |name: &'static str, active| {
-            if active { name.green() } else { name.reset() }
-        };
-        let prefix = Span::raw("─[3]─");
-        let log = tab("Log", !self.showing_stashes);
-        let separator = " - ".reset();
-        let stash = tab("Stash", self.showing_stashes);
-        let x = area.x + 1 + prefix.width() as u16;
-        self.log_tab = Rect::new(x, area.y, log.width() as u16, 1);
-        self.stash_tab = Rect::new(
-            self.log_tab.right() + separator.width() as u16,
-            area.y,
-            stash.width() as u16,
-            1,
-        );
-        let title = Line::from(vec![prefix, log, separator, stash]);
+        let mut title = Line::from(Span::raw("─[3]─"));
+        for (i, (tab, name)) in TABS.into_iter().enumerate() {
+            if i != 0 {
+                title.push_span(" - ".reset());
+            }
+            let x = area.x + 1 + title.width() as u16;
+            self.tabs[i] = Rect::new(x, area.y, name.len() as u16, 1);
+            title.push_span(if self.tab == tab {
+                name.green()
+            } else {
+                name.reset()
+            });
+        }
         let block = super::panel(title, focused);
         let block = if area.height < 3 {
             block.borders(super::pane_borders(area))
@@ -119,12 +265,20 @@ impl Log {
         let body = block.inner(area);
         frame.render_widget(block, area);
         if repo.stale {
-            if self.showing_stashes {
-                self.path.clear();
-            }
+            self.dirty = true;
             return frame.render_widget("Repository data is stale".red(), body);
         }
-        if self.showing_stashes {
+        if self.tab == Tab::Readme {
+            let width = body.width;
+            if self.renderers.iter().any(Option::is_some) && self.readme_width != width {
+                self.readme_width = width;
+                self.dirty = true;
+            }
+            let renderers = self.renderers;
+            self.load(repo, move |path| readme(path, width, renderers));
+            return self.draw_readme(frame, body);
+        }
+        if self.tab == Tab::Stash {
             return self.draw_stashes(frame, body, repo);
         }
         let latest = match &repo.summary.latest_commit {
@@ -160,12 +314,68 @@ impl Log {
             Some(Err(error)) => lines.push(Line::from(format!("Log unavailable: {error}")).red()),
             _ => {}
         }
-        if self.left > 0 {
+        Self::draw_lines(frame, body, lines, &mut self.left);
+    }
+
+    fn draw_lines(frame: &mut Frame, body: Rect, lines: Vec<Line<'_>>, left: &mut u16) {
+        if *left > 0 {
             let width = lines.iter().map(Line::width).max().unwrap_or_default();
             let overflow = width.saturating_sub(usize::from(body.width));
-            self.left = overflow.min(usize::from(self.left)) as u16;
+            *left = overflow.min(usize::from(*left)) as u16;
         }
-        frame.render_widget(Paragraph::new(lines).scroll((0, self.left)), body);
+        frame.render_widget(Paragraph::new(lines).scroll((0, *left)), body);
+    }
+
+    fn load(
+        &mut self,
+        repo: &MonitoredRepository,
+        read: impl FnOnce(PathBuf) -> io::Result<Entries> + Send + 'static,
+    ) {
+        if self.path != repo.path {
+            self.entries = None;
+            self.dirty = true;
+            self.top = 0;
+            self.left = 0;
+        }
+        if self.worker.is_none() && self.dirty {
+            self.path.clone_from(&repo.path);
+            self.dirty = false;
+            let path = self.path.clone();
+            self.worker = Some(thread::spawn(move || read(path)));
+        }
+    }
+
+    fn draw_readme(&mut self, frame: &mut Frame, body: Rect) {
+        match &self.entries {
+            Some(Ok(Entries::Readme {
+                text,
+                lines,
+                rendered,
+            })) => {
+                let height = usize::from(body.height);
+                self.top = self.top.min(lines.saturating_sub(height));
+                let rows = text
+                    .lines()
+                    .skip(self.top)
+                    .take(height)
+                    .map(|line| {
+                        if *rendered {
+                            super::diff::ansi_line(line)
+                        } else {
+                            Line::from(line)
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                Self::draw_lines(frame, body, rows, &mut self.left);
+            }
+            Some(Err(error)) if error.kind() == io::ErrorKind::NotFound => {
+                frame.render_widget("No README.md".dark_gray(), body);
+            }
+            Some(Err(error)) => {
+                frame.render_widget(format!("README unavailable: {error}").red(), body);
+            }
+            _ => frame.render_widget("Loading README…".dark_gray(), body),
+        }
     }
 
     fn draw_stashes(&mut self, frame: &mut Frame, body: Rect, repo: &MonitoredRepository) {
@@ -180,16 +390,7 @@ impl Log {
             }
             Ok(_) => {}
         }
-        if self.path != repo.path {
-            self.entries = None;
-            self.stashes_dirty = true;
-        }
-        if self.worker.is_none() && self.stashes_dirty {
-            self.path.clone_from(&repo.path);
-            self.stashes_dirty = false;
-            let path = self.path.clone();
-            self.worker = Some(thread::spawn(move || stashes(path).map(Entries::Stashes)));
-        }
+        self.load(repo, |path| stashes(path).map(Entries::Stashes));
         match &self.entries {
             Some(Ok(Entries::Stashes(items))) if items.is_empty() => {
                 frame.render_widget("No stashes".dark_gray(), body);

@@ -117,6 +117,11 @@ impl Dashboard {
     pub(super) fn new(config: crate::config::Config) -> Self {
         Self {
             difftastic: config.difftastic && diff::has_difftastic(),
+            log: if config.render_markdown {
+                log::Log::new()
+            } else {
+                log::Log::default()
+            },
             fetch: AutoFetch::new(&config),
             ..Self::default()
         }
@@ -133,7 +138,7 @@ impl Dashboard {
             self.selected = next;
             let repo = &repos[next];
             if repo.stale || !Arc::ptr_eq(&old.summary, &repo.summary) {
-                self.log.invalidate_stashes();
+                self.log.invalidate();
                 let selected = file_at(old, self.files.selected).and_then(|file| {
                     let status = repo.summary.status.as_ref().ok()?;
                     files(status).enumerate().find(|(_, item)| *item == file)
@@ -152,7 +157,7 @@ impl Dashboard {
             self.diff = None;
             self.active_list = ListPane::Repositories;
             self.clicked_row = None;
-            self.log.invalidate_stashes();
+            self.log.invalidate();
             self.selected = self.selected.min(repos.len().saturating_sub(1));
         }
         self.snapshot = snapshot;
@@ -182,7 +187,7 @@ impl Dashboard {
         if next != self.selected {
             self.selected = next;
             self.clicked_row = clicked_row;
-            self.log.invalidate_stashes();
+            self.log.invalidate();
             self.files = FileList::default();
             self.diff = None;
         }
@@ -248,7 +253,7 @@ impl Dashboard {
                 self.focus_list(ListPane::History);
             }
             (KeyCode::Char('[' | ']'), None) if self.active_list == ListPane::History => {
-                self.log.switch_tab();
+                self.log.switch_tab(key == KeyCode::Char(']'));
             }
             (KeyCode::Left | KeyCode::Right, None) if self.active_list == ListPane::History => {
                 return self.log.pan(if key == KeyCode::Left { -8 } else { 8 });
@@ -261,6 +266,14 @@ impl Dashboard {
             (KeyCode::Char('['), _) => self.scroll_files(-1),
             (KeyCode::Char(']'), _) => self.scroll_files(1),
             (_, Some(diff)) if diff.focused => return diff.key(key),
+            (KeyCode::PageUp | KeyCode::PageDown, None)
+                if self.active_list == ListPane::History =>
+            {
+                let page = self.mouse_areas.main.height.saturating_sub(2).max(1) as isize;
+                return self
+                    .log
+                    .scroll(if key == KeyCode::PageUp { -page } else { page });
+            }
             (KeyCode::PageUp | KeyCode::PageDown, _)
                 if self.active_list == ListPane::Repositories =>
             {
@@ -279,7 +292,7 @@ impl Dashboard {
                 match self.active_list {
                     ListPane::Repositories => self.move_by(delta),
                     ListPane::Files => self.scroll_files(delta),
-                    ListPane::History => return false,
+                    ListPane::History => return self.log.scroll(delta),
                 }
             }
         }
@@ -325,7 +338,7 @@ impl Dashboard {
             self.scroll_files(delta);
         } else if self.mouse_areas.main.contains(pos) {
             let Some(diff) = &mut self.diff else {
-                return false;
+                return self.log.scroll(delta);
             };
             diff.scroll(delta);
         } else {

@@ -571,7 +571,7 @@ fn history_tabs_follow_focus_and_leave_files_selected() {
     assert!(view.contains("No stashes") && view.contains("› untracked  last"));
     app.key(KeyCode::Char('['));
     assert!(!screen(&mut app, 100, 24).contains("No stashes"));
-    app.key(KeyCode::Char('['));
+    app.key(KeyCode::Char(']'));
     assert!(screen(&mut app, 100, 24).contains("No stashes"));
     app.key(KeyCode::Tab);
     assert!(app.active_list == ListPane::Repositories);
@@ -631,6 +631,46 @@ fn numbered_lists_route_movement_and_keep_their_selection_across_resizes() {
     app.key(KeyCode::Esc);
     app.key(KeyCode::Up);
     assert!(screen(&mut app, 34, 8).contains("› api"));
+}
+
+#[test]
+fn readme_tracks_the_working_tree_and_selected_repository() {
+    let temp = TempRepo::new("readme");
+    let mut project = repo("project", Status::default());
+    project.path = temp.0.clone();
+    let config = toml::from_str("render_markdown = false\ndifftastic = false").unwrap();
+    let mut app = Dashboard::new(config);
+    app.update(MonitorSnapshot {
+        repositories: vec![project, repo("other", Status::default())],
+        ..Default::default()
+    });
+    let path = temp.0.join("README.md");
+    std::fs::write(&path, "# Project\nSecond line\nLast line").unwrap();
+    app.key(KeyCode::Char('3'));
+    app.key(KeyCode::Char('['));
+    screen(&mut app, 34, 8);
+    app.log.finish();
+    assert!(screen(&mut app, 34, 8).contains("# Project"));
+    app.key(KeyCode::Down);
+    assert!(screen(&mut app, 34, 8).contains("Second line"));
+    app.move_by(1);
+    screen(&mut app, 34, 8);
+    app.log.finish();
+    assert!(screen(&mut app, 34, 8).contains("No README.md"));
+    app.move_by(-1);
+    screen(&mut app, 34, 8);
+    app.log.finish();
+    assert!(screen(&mut app, 34, 8).contains("# Project"));
+    std::fs::remove_file(path).unwrap();
+    let mut refreshed = repo("project", Status::default());
+    refreshed.path = temp.0.clone();
+    app.update(MonitorSnapshot {
+        repositories: vec![refreshed],
+        ..Default::default()
+    });
+    screen(&mut app, 34, 8);
+    app.log.finish();
+    assert!(screen(&mut app, 34, 8).contains("No README.md"));
 }
 
 struct TempRepo(std::path::PathBuf);
