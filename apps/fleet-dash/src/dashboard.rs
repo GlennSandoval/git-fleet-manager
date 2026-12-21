@@ -1,3 +1,4 @@
+mod browser;
 mod diff;
 mod log;
 
@@ -26,6 +27,8 @@ pub(super) struct Dashboard {
     diff: Option<DiffView>,
     difftastic: bool,
     log: log::Log,
+    open_links: crate::config::OpenLinks,
+    link_preview: Option<Arc<str>>,
     wide_available: bool,
     layout: PaneLayout,
     clicked_row: Option<usize>,
@@ -123,6 +126,7 @@ impl Dashboard {
                 log::Log::default()
             },
             fetch: AutoFetch::new(&config),
+            open_links: config.open_links,
             ..Self::default()
         }
     }
@@ -228,6 +232,9 @@ impl Dashboard {
     }
 
     pub(super) fn key(&mut self, key: KeyCode) -> bool {
+        if self.link_preview.take().is_some() {
+            return true;
+        }
         match (key, self.diff.as_mut()) {
             (KeyCode::Char('l'), _) if self.wide_available => {
                 self.layout = match self.layout {
@@ -302,6 +309,13 @@ impl Dashboard {
     }
 
     pub(super) fn mouse(&mut self, event: MouseEvent) -> bool {
+        if self.link_preview.is_some() {
+            if event.kind == MouseEventKind::Down(MouseButton::Left) {
+                self.link_preview = None;
+                return true;
+            }
+            return false;
+        }
         let pos = Position::new(event.column, event.row);
         let rows = self.mouse_areas.rows;
         let delta = match event.kind {
@@ -323,7 +337,13 @@ impl Dashboard {
                         diff.focused = true;
                     } else {
                         self.focus_list(ListPane::History);
-                        self.log.click_tab(pos);
+                        if let Some(url) = self.log.click(pos) {
+                            if !browser::allowed(self.open_links)
+                                || open::that_detached(url.as_ref()).is_err()
+                            {
+                                self.link_preview = Some(url);
+                            }
+                        }
                     }
                 } else {
                     return false;
@@ -355,6 +375,15 @@ impl Dashboard {
         self.log.poll();
         let area = frame.area();
         let repos = &self.snapshot.repositories;
+        if let Some(url) = &self.link_preview {
+            frame.render_widget(
+                Paragraph::new(url.as_ref())
+                    .block(panel("─README link · Esc close", true))
+                    .wrap(Wrap { trim: false }),
+                area,
+            );
+            return;
+        }
         let warning = self
             .snapshot
             .errors

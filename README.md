@@ -50,6 +50,14 @@ stashes newest first, and README shows the working tree's root `README.md`
 if present. `fleet-dash` tries `leaf`, then `glow`, then `bat` on your
 `PATH`. Leaf and Glow render Markdown, while bat highlights the Markdown
 source. If none works, the tab shows plain text.
+When Leaf or Glow renders the README, left-click an underlined HTTP or HTTPS
+link. By default (`open_links = "auto"`), local clicks open the default
+browser. In SSH sessions or when Rex cannot confirm that all connected apps
+are local, the dashboard shows the URL instead. Press Esc to close it.
+
+Set `open_links = "never"` in `~/.config/fleet-dash/config.toml` to always
+show URLs, or `"always"` to open the browser on the machine running
+`fleet-dash` even when connected remotely. Restart to apply changes.
 To skip all three tools and always show plain text,
 set `render_markdown = false` in `~/.config/fleet-dash/config.toml`
 and restart `fleet-dash`. Set it to `true` or omit it to restore rendering.

@@ -1,3 +1,5 @@
+mod links;
+
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -38,6 +40,7 @@ pub(super) struct Log {
     has_readme: bool,
     dirty: bool,
     tabs: [Rect; TABS.len()],
+    visible_links: Vec<(Rect, std::sync::Arc<str>)>,
     renderers: [Option<Renderer>; RENDERERS.len()],
     readme_width: u16,
     top: usize,
@@ -53,6 +56,7 @@ enum Entries {
         text: String,
         lines: usize,
         rendered: bool,
+        links: Vec<links::Link>,
     },
 }
 
@@ -85,7 +89,7 @@ impl Renderer {
             })
     }
 
-    fn render(self, file: &Path, width: u16) -> Option<String> {
+    fn render(self, file: &Path, width: u16) -> Option<(String, Vec<links::Link>)> {
         let colour = std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty());
         let mut command = Command::new(self.command());
         match self {
@@ -120,26 +124,26 @@ impl Renderer {
                     .arg(format!("--terminal-width={width}"));
             }
         }
-        let output = command.stdin(fs::File::open(file).ok()?).output().ok()?;
+        let (output, targets) = if matches!(self, Self::Leaf) {
+            links::render_leaf(command, &fs::read_to_string(file).ok()?)?
+        } else {
+            (
+                command.stdin(fs::File::open(file).ok()?).output().ok()?,
+                Vec::new(),
+            )
+        };
         if !output.status.success() {
             return None;
         }
-        let mut text = String::from_utf8(output.stdout).ok()?;
+        let text = String::from_utf8(output.stdout).ok()?;
         if text.trim().is_empty() {
             return None;
         }
-        // Glow wraps links in OSC 8 sequences, which aren't part of the visible label.
-        if text.contains("\x1b]8;") {
-            let mut visible = String::with_capacity(text.len());
-            let mut rest = text.as_str();
-            while let Some((prefix, link)) = rest.split_once("\x1b]8;") {
-                visible.push_str(prefix);
-                rest = link.split_once('\x07')?.1;
-            }
-            visible.push_str(rest);
-            text = visible;
+        match self {
+            Self::Bat => Some((text, Vec::new())),
+            Self::Leaf => links::extract(text, Some(&targets)),
+            Self::Glow => links::extract(text, None),
         }
-        Some(text)
     }
 }
 
@@ -156,12 +160,13 @@ fn readme(
         .into_iter()
         .flatten()
         .find_map(|renderer| renderer.render(&file, width));
-    let (text, rendered) = match rendered {
-        Some(text) => (text, true),
-        None => (fs::read_to_string(file)?, false),
+    let (text, links, rendered) = match rendered {
+        Some((text, links)) => (text, links, true),
+        None => (fs::read_to_string(file)?, Vec::new(), false),
     };
     Ok(Entries::Readme {
         lines: text.lines().count(),
+        links,
         text,
         rendered,
     })
@@ -218,10 +223,15 @@ impl Log {
         }
     }
 
-    pub(super) fn click_tab(&mut self, pos: Position) {
+    pub(super) fn click(&mut self, pos: Position) -> Option<std::sync::Arc<str>> {
         if let Some(index) = self.tabs.iter().position(|area| area.contains(pos)) {
             self.select(TABS[index].0);
+            return None;
         }
+        self.visible_links
+            .iter()
+            .find(|(r, _)| r.contains(pos))
+            .map(|(_, url)| url.clone())
     }
 
     pub(super) fn invalidate(&mut self, repo: &MonitoredRepository) {
@@ -260,6 +270,7 @@ impl Log {
         repo: &MonitoredRepository,
         focused: bool,
     ) {
+        self.visible_links.clear();
         let mut title = Line::from(Span::raw("─[3]─"));
         for (i, (tab, name)) in TABS.into_iter().enumerate() {
             if i != 0 {
@@ -374,6 +385,7 @@ impl Log {
                 text,
                 lines,
                 rendered,
+                links,
             })) => {
                 let height = usize::from(body.height);
                 self.top = self.top.min(lines.saturating_sub(height));
@@ -390,6 +402,18 @@ impl Log {
                     })
                     .collect::<Vec<_>>();
                 Self::draw_lines(frame, body, rows, &mut self.left);
+                let first = links.partition_point(|link| link.row < self.top);
+                for link in &links[first..] {
+                    if link.row >= self.top + height {
+                        break;
+                    }
+                    if let Some(rect) = link.visible(body, self.top, self.left) {
+                        frame
+                            .buffer_mut()
+                            .set_style(rect, ratatui::style::Style::new().underlined());
+                        self.visible_links.push((rect, link.url.clone()));
+                    }
+                }
             }
             Some(Err(error)) if error.kind() == io::ErrorKind::NotFound => {
                 frame.render_widget("No README.md".dark_gray(), body);

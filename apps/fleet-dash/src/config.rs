@@ -1,10 +1,20 @@
 use std::{env, fs, io, num::NonZeroU32, path::PathBuf};
 
+#[derive(Clone, Copy, Default, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum OpenLinks {
+    #[default]
+    Auto,
+    Always,
+    Never,
+}
+
 #[derive(serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Config {
     pub difftastic: bool,
     pub render_markdown: bool,
+    pub open_links: OpenLinks,
     pub auto_fetch: bool,
     pub fetch_interval_minutes: NonZeroU32,
 }
@@ -14,6 +24,7 @@ impl Default for Config {
         Self {
             difftastic: true,
             render_markdown: true,
+            open_links: OpenLinks::Auto,
             auto_fetch: true,
             fetch_interval_minutes: NonZeroU32::new(15).unwrap(),
         }
