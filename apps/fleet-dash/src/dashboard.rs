@@ -138,7 +138,7 @@ impl Dashboard {
             self.selected = next;
             let repo = &repos[next];
             if repo.stale || !Arc::ptr_eq(&old.summary, &repo.summary) {
-                self.log.invalidate();
+                self.log.invalidate(repo);
                 let selected = file_at(old, self.files.selected).and_then(|file| {
                     let status = repo.summary.status.as_ref().ok()?;
                     files(status).enumerate().find(|(_, item)| *item == file)
@@ -157,8 +157,10 @@ impl Dashboard {
             self.diff = None;
             self.active_list = ListPane::Repositories;
             self.clicked_row = None;
-            self.log.invalidate();
             self.selected = self.selected.min(repos.len().saturating_sub(1));
+            if let Some(repo) = repos.get(self.selected) {
+                self.log.invalidate(repo);
+            }
         }
         self.snapshot = snapshot;
     }
@@ -187,7 +189,7 @@ impl Dashboard {
         if next != self.selected {
             self.selected = next;
             self.clicked_row = clicked_row;
-            self.log.invalidate();
+            self.log.invalidate(&self.snapshot.repositories[next]);
             self.files = FileList::default();
             self.diff = None;
         }

@@ -64,8 +64,10 @@ terminal, the dashboard restores your choice for this session.
 Press Tab to cycle through visible panes, or press `1` for Repositories,
 `2` for Files or `3` for Log/Stash/README or an open Diff. The green border marks
 the focused pane. The selected tab stays green when you move focus away.
-Click a tab or press `[` or `]` to select the previous or next tab when the
-pane has focus. Scroll the README with the mouse wheel, `j`/`k`, the down
+Stash is greyed out when there are no stashes, and README is greyed out when
+there is no `README.md`. If the selected tab becomes unavailable, Log opens.
+Click an available tab or, with the pane focused, press `[` or `]` to move
+between available tabs. Scroll the README with the mouse wheel, `j`/`k`, the down
 and up arrows, or Page Down/Page Up. Use the left and right arrow keys to
 scroll horizontally in Log or README.
 In other panes, `[` and `]` select the previous or next file. Use `j`/`k` or

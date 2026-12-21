@@ -31,7 +31,7 @@ Set auto_fetch = false or change fetch_interval_minutes in ~/.config/fleet-dash/
 
 Press l to cycle through wide, compact and split layouts when space allows.
 Press Tab to cycle panes, or 1 for Repositories, 2 for Files or 3 for Log/Stash or Diff.
-Click Log or Stash to select a tab. Use [ and ] to switch tabs or select a file in other panes.
+Click an available tab. Use [ and ] to switch tabs or select a file in other panes.
 In Log, use Left/Right to pan across long commit lines.
 Use Up/Down or k/j to move. Press Enter or click a file to open its diff.
 The wheel moves through repositories, files or diff lines under the pointer.

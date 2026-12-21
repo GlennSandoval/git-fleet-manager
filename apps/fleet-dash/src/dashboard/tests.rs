@@ -426,10 +426,47 @@ fn tab_cycles_through_all_three_panes_at_minimum_size() {
     assert!(screen(&mut app, 34, 8).contains("› untracked  last"));
     app.key(KeyCode::Tab);
     app.key(KeyCode::Char(']'));
-    assert!(screen(&mut app, 34, 8).contains("No stashes"));
+    assert!(app.active_list == ListPane::History);
+    assert!(screen(&mut app, 34, 8).contains("No commits yet"));
     app.key(KeyCode::Tab);
     app.key(KeyCode::Down);
     assert!(screen(&mut app, 34, 8).contains("› web"));
+}
+
+fn with_stash(mut entry: MonitoredRepository) -> MonitoredRepository {
+    Arc::get_mut(&mut entry.summary).unwrap().stash_count = Ok(1);
+    entry
+}
+
+fn tab_color(app: &mut Dashboard, offset: u16) -> Color {
+    let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+    terminal.draw(|f| app.draw(f, false)).unwrap();
+    let pane = app.mouse_areas.main;
+    terminal.backend().buffer()[(pane.x + offset, pane.y)].fg
+}
+
+#[test]
+fn empty_history_tabs_are_gray_and_ignore_clicks_and_keys() {
+    let mut app = Dashboard::default();
+    app.update(MonitorSnapshot {
+        repositories: vec![repo("api", Status::default())],
+        ..Default::default()
+    });
+    for offset in [12, 20] {
+        assert_eq!(tab_color(&mut app, offset), Color::DarkGray);
+        let pane = app.mouse_areas.main;
+        app.mouse(mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            pane.x + offset,
+            pane.y,
+        ));
+        assert_eq!(tab_color(&mut app, 6), Color::Green);
+    }
+    app.key(KeyCode::Char('3'));
+    for key in ['[', ']'] {
+        app.key(KeyCode::Char(key));
+        assert_eq!(tab_color(&mut app, 6), Color::Green);
+    }
 }
 
 #[test]
@@ -437,7 +474,7 @@ fn layout_toggle_preserves_history_focus_and_tab_across_resizes() {
     let mut app = Dashboard::default();
     app.update(MonitorSnapshot {
         repositories: vec![
-            repo("api", Status::default()),
+            with_stash(repo("api", Status::default())),
             repo("web", Status::default()),
         ],
         ..Default::default()
@@ -458,7 +495,7 @@ fn layout_toggle_preserves_history_focus_and_tab_across_resizes() {
     }
     app.key(KeyCode::Char(']'));
     let narrow = screen(&mut app, 79, 15);
-    assert!(narrow.contains("No stashes") && !narrow.contains("l layout"));
+    assert!(!narrow.contains("No commits yet") && !narrow.contains("l layout"));
     assert!(!app.key(toggle));
     let compact = screen(&mut app, 100, 24);
     assert!(compact.find("[2]─Files").unwrap() < compact.find("Log - Stash").unwrap());
@@ -469,13 +506,15 @@ fn layout_toggle_preserves_history_focus_and_tab_across_resizes() {
     assert_eq!(app.mouse_areas.repositories.width, 33);
     assert_eq!(app.mouse_areas.details.width, 66);
     assert_eq!(app.mouse_areas.main.width, 100);
-    assert!(app.mouse_areas.main.y > 0 && split.contains("No stashes"));
+    assert!(app.mouse_areas.main.y > 0);
+    assert_eq!(tab_color(&mut app, 12), Color::Green);
     screen(&mut app, 79, 15);
-    assert_eq!(screen(&mut app, 100, 24), split);
+    assert_eq!(tab_color(&mut app, 12), Color::Green);
+    assert_eq!(app.mouse_areas.main.width, 100);
     assert!(app.key(toggle));
     let wide = screen(&mut app, 100, 24);
     assert!(wide.lines().next().unwrap().contains("Log - Stash"));
-    assert!(wide.contains("No stashes"));
+    assert_eq!(tab_color(&mut app, 12), Color::Green);
     let short = screen(&mut app, 80, 14);
     assert!(short.find("[2]─Files").unwrap() < short.find("Log - Stash").unwrap());
 }
@@ -484,7 +523,7 @@ fn layout_toggle_preserves_history_focus_and_tab_across_resizes() {
 fn clicking_history_labels_selects_tabs_in_each_layout() {
     let mut app = Dashboard::default();
     app.update(MonitorSnapshot {
-        repositories: vec![repo("api", Status::default())],
+        repositories: vec![with_stash(repo("api", Status::default()))],
         ..Default::default()
     });
     for _ in 0..3 {
@@ -504,7 +543,7 @@ fn clicking_history_labels_selects_tabs_in_each_layout() {
                 pane.y + y,
             ));
             assert!(app.active_list == ListPane::History);
-            assert_eq!(screen(&mut app, 100, 24).contains("No stashes"), stash);
+            assert_eq!(tab_color(&mut app, if stash { 12 } else { 6 }), Color::Green);
         }
         app.key(KeyCode::Char('l'));
     }
@@ -514,7 +553,7 @@ fn clicking_history_labels_selects_tabs_in_each_layout() {
 fn only_the_selected_tab_is_green_and_focus_makes_it_bold() {
     let mut app = Dashboard::default();
     app.update(MonitorSnapshot {
-        repositories: vec![repo("api", Status::default())],
+        repositories: vec![with_stash(repo("api", Status::default()))],
         ..Default::default()
     });
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
@@ -545,13 +584,13 @@ fn only_the_selected_tab_is_green_and_focus_makes_it_bold() {
 fn history_tabs_follow_focus_and_leave_files_selected() {
     let mut app = Dashboard::default();
     app.update(MonitorSnapshot {
-        repositories: vec![repo(
+        repositories: vec![with_stash(repo(
             "api",
             Status {
                 untracked: vec!["first".into(), "last".into()],
                 ..Default::default()
             },
-        )],
+        ))],
         ..Default::default()
     });
     let view = screen(&mut app, 100, 24);
@@ -568,22 +607,23 @@ fn history_tabs_follow_focus_and_leave_files_selected() {
     app.key(KeyCode::Tab);
     app.key(KeyCode::Char(']'));
     let view = screen(&mut app, 100, 24);
-    assert!(view.contains("No stashes") && view.contains("› untracked  last"));
+    assert!(view.contains("› untracked  last"));
+    assert_eq!(tab_color(&mut app, 12), Color::Green);
     app.key(KeyCode::Char('['));
-    assert!(!screen(&mut app, 100, 24).contains("No stashes"));
-    app.key(KeyCode::Char(']'));
-    assert!(screen(&mut app, 100, 24).contains("No stashes"));
+    assert_eq!(tab_color(&mut app, 6), Color::Green);
+    app.key(KeyCode::Char('['));
+    assert_eq!(tab_color(&mut app, 12), Color::Green);
     app.key(KeyCode::Tab);
     assert!(app.active_list == ListPane::Repositories);
     app.key(KeyCode::Char('3'));
     screen(&mut app, 40, 12);
     assert!(app.key(KeyCode::Char('3')));
     app.key(KeyCode::Char('['));
-    assert!(!screen(&mut app, 40, 12).contains("No stashes"));
+    assert!(screen(&mut app, 40, 12).contains("No commits yet"));
     app.key(KeyCode::Char('2'));
     app.mouse(mouse(left, 1, 9));
     app.key(KeyCode::Char(']'));
-    assert!(screen(&mut app, 40, 12).contains("No stashes"));
+    assert_eq!(tab_color(&mut app, 12), Color::Green);
 }
 
 #[test]
@@ -640,12 +680,12 @@ fn readme_tracks_the_working_tree_and_selected_repository() {
     project.path = temp.0.clone();
     let config = toml::from_str("render_markdown = false\ndifftastic = false").unwrap();
     let mut app = Dashboard::new(config);
+    let path = temp.0.join("README.md");
+    std::fs::write(&path, "# Project\nSecond line\nLast line").unwrap();
     app.update(MonitorSnapshot {
         repositories: vec![project, repo("other", Status::default())],
         ..Default::default()
     });
-    let path = temp.0.join("README.md");
-    std::fs::write(&path, "# Project\nSecond line\nLast line").unwrap();
     app.key(KeyCode::Char('3'));
     app.key(KeyCode::Char('['));
     screen(&mut app, 34, 8);
@@ -656,8 +696,10 @@ fn readme_tracks_the_working_tree_and_selected_repository() {
     app.move_by(1);
     screen(&mut app, 34, 8);
     app.log.finish();
-    assert!(screen(&mut app, 34, 8).contains("No README.md"));
+    assert!(screen(&mut app, 34, 8).contains("No commits yet"));
     app.move_by(-1);
+    app.key(KeyCode::Char('3'));
+    app.key(KeyCode::Char(']'));
     screen(&mut app, 34, 8);
     app.log.finish();
     assert!(screen(&mut app, 34, 8).contains("# Project"));
@@ -670,7 +712,8 @@ fn readme_tracks_the_working_tree_and_selected_repository() {
     });
     screen(&mut app, 34, 8);
     app.log.finish();
-    assert!(screen(&mut app, 34, 8).contains("No README.md"));
+    assert!(screen(&mut app, 34, 8).contains("No commits yet"));
+    assert_eq!(tab_color(&mut app, 20), Color::DarkGray);
 }
 
 struct TempRepo(std::path::PathBuf);
@@ -796,9 +839,11 @@ fn stash_refresh_keeps_rows_visible_until_the_replacement_is_ready() {
 
     temp.git(&["stash", "drop", "-q"]);
     app.update(snapshot(0));
-    assert!(screen(&mut app, 100, 24).contains("No stashes"));
+    assert_eq!(tab_color(&mut app, 6), Color::Green);
+    assert_eq!(tab_color(&mut app, 12), Color::DarkGray);
     stash("new work");
     app.update(snapshot(1));
+    app.key(KeyCode::Char(']'));
     assert!(screen(&mut app, 100, 24).contains("Loading stashes"));
     app.log.finish();
     assert!(screen(&mut app, 100, 24).contains("new work"));

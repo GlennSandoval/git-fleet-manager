@@ -34,6 +34,8 @@ pub(super) struct Log {
     path: PathBuf,
     head: String,
     tab: Tab,
+    has_stashes: bool,
+    has_readme: bool,
     dirty: bool,
     tabs: [Rect; TABS.len()],
     renderers: [Option<Renderer>; RENDERERS.len()],
@@ -189,8 +191,16 @@ impl Log {
         true
     }
 
+    fn enabled(&self, tab: Tab) -> bool {
+        match tab {
+            Tab::Log => true,
+            Tab::Stash => self.has_stashes,
+            Tab::Readme => self.has_readme,
+        }
+    }
+
     fn select(&mut self, tab: Tab) {
-        if self.tab != tab {
+        if self.tab != tab && self.enabled(tab) {
             self.tab = tab;
             self.path.clear();
         }
@@ -199,7 +209,13 @@ impl Log {
     pub(super) fn switch_tab(&mut self, forward: bool) {
         let index = TABS.iter().position(|&(tab, _)| tab == self.tab).unwrap();
         let step = if forward { 1 } else { TABS.len() - 1 };
-        self.select(TABS[(index + step) % TABS.len()].0);
+        for offset in 1..TABS.len() {
+            let tab = TABS[(index + step * offset) % TABS.len()].0;
+            if self.enabled(tab) {
+                self.select(tab);
+                break;
+            }
+        }
     }
 
     pub(super) fn click_tab(&mut self, pos: Position) {
@@ -208,8 +224,13 @@ impl Log {
         }
     }
 
-    pub(super) fn invalidate(&mut self) {
+    pub(super) fn invalidate(&mut self, repo: &MonitoredRepository) {
         self.dirty = true;
+        self.has_stashes = !matches!(repo.summary.stash_count, Ok(0));
+        self.has_readme = repo.path.join("README.md").is_file();
+        if !self.enabled(self.tab) {
+            self.select(Tab::Log);
+        }
     }
 
     pub(super) fn pending(&self) -> bool {
@@ -246,7 +267,9 @@ impl Log {
             }
             let x = area.x + 1 + title.width() as u16;
             self.tabs[i] = Rect::new(x, area.y, name.len() as u16, 1);
-            title.push_span(if self.tab == tab {
+            title.push_span(if !self.enabled(tab) {
+                name.dark_gray()
+            } else if self.tab == tab {
                 name.green()
             } else {
                 name.reset()
@@ -379,16 +402,9 @@ impl Log {
     }
 
     fn draw_stashes(&mut self, frame: &mut Frame, body: Rect, repo: &MonitoredRepository) {
-        match repo.summary.stash_count {
-            Ok(0) => {
-                self.path.clear();
-                return frame.render_widget("No stashes".dark_gray(), body);
-            }
-            Err(_) => {
-                self.path.clear();
-                return frame.render_widget("Stash unavailable".red(), body);
-            }
-            Ok(_) => {}
+        if repo.summary.stash_count.is_err() {
+            self.path.clear();
+            return frame.render_widget("Stash unavailable".red(), body);
         }
         self.load(repo, |path| stashes(path).map(Entries::Stashes));
         match &self.entries {
