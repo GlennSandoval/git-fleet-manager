@@ -39,7 +39,9 @@ terminal, the dashboard restores your choice for this session.
 Press Tab to cycle through visible panes, or press `1` for Repositories,
 `2` for Files or `3` for Log/Stash or an open Diff. The green border marks
 the focused pane. With Log/Stash focused, press `[` or `]` to switch tabs.
-In other panes, these keys select the previous or next file. Use `j`/`k` or
+Log shows one commit per row. Use the left and right arrow keys to scroll
+horizontally.
+In other panes, `[` and `]` select the previous or next file. Use `j`/`k` or
 the down and up arrows to move through repositories or files. Switching
 focus leaves the diff open.
 

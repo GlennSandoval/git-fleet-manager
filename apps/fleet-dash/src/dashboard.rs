@@ -238,6 +238,9 @@ impl Dashboard {
             (KeyCode::Char('[' | ']'), None) if self.active_list == ListPane::History => {
                 self.log.switch_tab();
             }
+            (KeyCode::Left | KeyCode::Right, None) if self.active_list == ListPane::History => {
+                return self.log.pan(if key == KeyCode::Left { -8 } else { 8 });
+            }
             (KeyCode::Enter, None) => self.open_diff(true),
             (KeyCode::Esc, Some(_)) => self.diff = None,
             (KeyCode::Esc, None) if self.active_list != ListPane::Repositories => {

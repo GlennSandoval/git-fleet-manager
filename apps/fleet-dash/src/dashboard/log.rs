@@ -11,7 +11,7 @@ use ratatui::{
     layout::Rect,
     style::Stylize,
     text::{Line, Span},
-    widgets::{Paragraph, Wrap},
+    widgets::Paragraph,
 };
 
 #[derive(Default)]
@@ -19,6 +19,7 @@ pub(super) struct Log {
     path: PathBuf,
     head: String,
     showing_stashes: bool,
+    left: u16,
     worker: Option<JoinHandle<io::Result<Entries>>>,
     entries: Option<io::Result<Entries>>,
 }
@@ -29,6 +30,14 @@ enum Entries {
 }
 
 impl Log {
+    pub(super) fn pan(&mut self, delta: i16) -> bool {
+        if self.showing_stashes {
+            return false;
+        }
+        self.left = self.left.saturating_add_signed(delta);
+        true
+    }
+
     pub(super) fn switch_tab(&mut self) {
         self.showing_stashes = !self.showing_stashes;
         self.path.clear();
@@ -101,6 +110,7 @@ impl Log {
         if self.worker.is_none() && (self.path != repo.path || self.head != latest.id) {
             self.path.clone_from(&repo.path);
             self.head.clone_from(&latest.id);
+            self.left = 0;
             self.entries = None;
             let path = self.path.clone();
             self.worker = Some(thread::spawn(move || {
@@ -123,7 +133,12 @@ impl Log {
             Some(Err(error)) => lines.push(Line::from(format!("Log unavailable: {error}")).red()),
             _ => {}
         }
-        frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body);
+        if self.left > 0 {
+            let width = lines.iter().map(Line::width).max().unwrap_or_default();
+            let overflow = width.saturating_sub(usize::from(body.width));
+            self.left = overflow.min(usize::from(self.left)) as u16;
+        }
+        frame.render_widget(Paragraph::new(lines).scroll((0, self.left)), body);
     }
 
     fn draw_stashes(&mut self, frame: &mut Frame, body: Rect, repo: &MonitoredRepository) {
