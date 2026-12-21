@@ -94,6 +94,46 @@ fn clicking_a_scrolled_row_accounts_for_warnings_and_keeps_it_under_the_pointer(
 }
 
 #[test]
+fn collapsed_panes_lock_selection_and_hide_tabs_until_expanded() {
+    let mut app = Dashboard::default();
+    app.update(MonitorSnapshot {
+        repositories: vec![
+            repo("api", Status::default()),
+            with_stash(repo("web", Status::default())),
+        ],
+        ..Default::default()
+    });
+    app.key(KeyCode::Down);
+    app.key(KeyCode::Char('-'));
+    app.key(KeyCode::Up);
+    app.key(KeyCode::PageUp);
+    app.key(KeyCode::Char('3'));
+    app.key(KeyCode::Char(']'));
+    app.key(KeyCode::Char('-'));
+    for (width, height) in [(100, 24), (34, 8)] {
+        let view = screen(&mut app, width, height);
+        assert!(view.contains("› web"));
+        for title in ["[1]─Repositories", "[3]─Log"] {
+            assert!(
+                view.lines()
+                    .any(|line| line.contains(title) && line.ends_with("[+]╮"))
+            );
+        }
+        assert!(!view.contains("api") && !view.contains("Stash") && !view.contains("README"));
+        assert!(view.contains("No commits yet"));
+        app.mouse(mouse(MouseEventKind::ScrollUp, 3, app.mouse_areas.rows.y));
+        app.key(KeyCode::Char('['));
+        assert_eq!(screen(&mut app, width, height), view);
+    }
+    app.key(KeyCode::Char('+'));
+    assert_eq!(tab_color(&mut app, 12), Color::Green);
+    let column = app.mouse_areas.repositories.right() - 2;
+    app.mouse(mouse(MouseEventKind::Down(MouseButton::Left), column, 0));
+    app.key(KeyCode::Up);
+    assert!(screen(&mut app, 100, 24).contains("› api"));
+}
+
+#[test]
 fn wheel_and_page_keys_scroll_repository_rows() {
     let mut app = Dashboard::default();
     app.update(MonitorSnapshot {
@@ -120,7 +160,7 @@ fn wheel_and_page_keys_scroll_repository_rows() {
     app.key(KeyCode::PageUp);
     assert!(screen(&mut app, 100, 17).contains("› project-1 "));
     let compact = screen(&mut app, 34, 8);
-    assert!(compact.lines().next().unwrap().ends_with("2 of 20─╮"));
+    assert!(compact.lines().next().unwrap().ends_with("2 of 20─[-]╮"));
     assert!(!compact.contains('▐'));
     let expanded = screen(&mut app, 100, 40);
     assert!(expanded.contains("2 of 20─╯"));

@@ -85,6 +85,12 @@ In other panes, `[` and `]` select the previous or next file. Use `j`/`k` or
 the down and up arrows to move through repositories or files. Switching
 focus leaves the diff open.
 
+Press `-` to collapse the focused Repositories or Log pane and `+` to expand
+it, or click `[-]` or `[+]` in its top-right corner. Collapsed Repositories shows
+only the selected repository and locks the selection. Collapsing Log closes
+any open diff and shows only the latest commit. Expand Log to use its tabs
+or open a diff again.
+
 The Repositories and Files borders show the selected row and total, for
 example `3 of 12`. A `▐` on the right border shows your scroll position in
 a list or diff when there are more rows than fit on screen.

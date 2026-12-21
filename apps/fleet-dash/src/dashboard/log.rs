@@ -269,10 +269,18 @@ impl Log {
         area: Rect,
         repo: &MonitoredRepository,
         focused: bool,
+        collapsed: bool,
     ) {
         self.visible_links.clear();
-        let mut title = Line::from(Span::raw("─[3]─"));
+        let mut title = Line::from(Span::raw(if collapsed {
+            "─[3]─Log"
+        } else {
+            "─[3]─"
+        }));
         for (i, (tab, name)) in TABS.into_iter().enumerate() {
+            if collapsed {
+                break;
+            }
             if i != 0 {
                 title.push_span(" - ".reset());
             }
@@ -302,7 +310,7 @@ impl Log {
             self.dirty = true;
             return frame.render_widget("Repository data is stale".red(), body);
         }
-        if self.tab == Tab::Readme {
+        if !collapsed && self.tab == Tab::Readme {
             let width = body.width;
             if self.renderers.iter().any(Option::is_some) && self.readme_width != width {
                 self.readme_width = width;
@@ -312,7 +320,7 @@ impl Log {
             self.load(repo, move |path| readme(path, width, renderers));
             return self.draw_readme(frame, body);
         }
-        if self.tab == Tab::Stash {
+        if !collapsed && self.tab == Tab::Stash {
             return self.draw_stashes(frame, body, repo);
         }
         let latest = match &repo.summary.latest_commit {
@@ -320,6 +328,10 @@ impl Log {
             Err(_) => return frame.render_widget("Commit unavailable".red(), body),
             Ok(Some(commit)) => commit,
         };
+
+        if collapsed {
+            return frame.render_widget(commit_line(latest, Some(repo)), body);
+        }
 
         // Keep only one Git query in flight while the selection moves through the fleet.
         if self.worker.is_none() && (self.path != repo.path || self.head != latest.id) {

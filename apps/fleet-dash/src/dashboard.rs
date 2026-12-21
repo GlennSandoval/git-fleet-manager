@@ -23,6 +23,8 @@ pub(super) struct Dashboard {
     fetch: Option<AutoFetch>,
     selected: usize,
     active_list: ListPane,
+    repositories_collapsed: bool,
+    log_collapsed: bool,
     files: FileList,
     diff: Option<DiffView>,
     difftastic: bool,
@@ -190,7 +192,7 @@ impl Dashboard {
 
     fn select(&mut self, next: usize, clicked_row: Option<usize>) {
         self.focus_list(ListPane::Repositories);
-        if next != self.selected {
+        if !self.repositories_collapsed && next != self.selected {
             self.selected = next;
             self.clicked_row = clicked_row;
             self.log.invalidate(&self.snapshot.repositories[next]);
@@ -213,6 +215,9 @@ impl Dashboard {
     }
 
     fn open_diff(&mut self, focused: bool) {
+        if self.log_collapsed {
+            return;
+        }
         let Some(repo) = self.snapshot.repositories.get(self.selected) else {
             return;
         };
@@ -231,9 +236,33 @@ impl Dashboard {
         self.diff.as_ref().is_some_and(DiffView::pending) || self.log.pending()
     }
 
+    fn set_collapsed(&mut self, pane: ListPane, collapsed: bool) -> bool {
+        match pane {
+            ListPane::Repositories => self.repositories_collapsed = collapsed,
+            ListPane::History => {
+                self.log_collapsed = collapsed;
+                self.diff = None;
+            }
+            ListPane::Files => return false,
+        }
+        self.focus_list(pane);
+        true
+    }
+
     pub(super) fn key(&mut self, key: KeyCode) -> bool {
         if self.link_preview.take().is_some() {
             return true;
+        }
+        if let KeyCode::Char(symbol @ ('-' | '+')) = key {
+            let pane = if self.diff.as_ref().is_some_and(|diff| diff.focused) {
+                ListPane::History
+            } else {
+                self.active_list
+            };
+            if symbol == '+' && self.diff.is_some() && pane == ListPane::History {
+                return false;
+            }
+            return self.set_collapsed(pane, symbol == '-');
         }
         match (key, self.diff.as_mut()) {
             (KeyCode::Char('l'), _) if self.wide_available => {
@@ -260,6 +289,13 @@ impl Dashboard {
             (KeyCode::Char('3') | KeyCode::Enter, Some(diff)) => diff.focused = true,
             (KeyCode::Char('3'), None) if !self.snapshot.repositories.is_empty() => {
                 self.focus_list(ListPane::History);
+            }
+            (_, None)
+                if self.log_collapsed
+                    && self.active_list == ListPane::History
+                    && key != KeyCode::Esc =>
+            {
+                return false;
             }
             (KeyCode::Char('[' | ']'), None) if self.active_list == ListPane::History => {
                 self.log.switch_tab(key == KeyCode::Char(']'));
@@ -320,6 +356,14 @@ impl Dashboard {
         let rows = self.mouse_areas.rows;
         let delta = match event.kind {
             MouseEventKind::Down(MouseButton::Left) => {
+                let on_symbol = |pane: Rect| !pane.is_empty() && indicator_area(pane).contains(pos);
+                if on_symbol(self.mouse_areas.repositories) {
+                    return self
+                        .set_collapsed(ListPane::Repositories, !self.repositories_collapsed);
+                }
+                if on_symbol(self.mouse_areas.main) {
+                    return self.set_collapsed(ListPane::History, !self.log_collapsed);
+                }
                 if self.mouse_areas.details.contains(pos) {
                     self.focus_list(ListPane::Files);
                     if self.files.rows.contains(pos) {
@@ -337,6 +381,9 @@ impl Dashboard {
                         diff.focused = true;
                     } else {
                         self.focus_list(ListPane::History);
+                        if self.log_collapsed {
+                            return true;
+                        }
                         if let Some(url) = self.log.click(pos) {
                             if !browser::open_link(self.open_links, &url) {
                                 self.link_preview = Some(url);
@@ -352,11 +399,11 @@ impl Dashboard {
             MouseEventKind::ScrollDown => 1,
             _ => return false,
         };
-        if rows.contains(pos) {
+        if rows.contains(pos) && !self.repositories_collapsed {
             self.scroll_repositories(delta);
         } else if self.mouse_areas.details.contains(pos) {
             self.scroll_files(delta);
-        } else if self.mouse_areas.main.contains(pos) {
+        } else if self.mouse_areas.main.contains(pos) && !self.log_collapsed {
             let Some(diff) = &mut self.diff else {
                 return self.log.scroll(delta);
             };
@@ -419,6 +466,13 @@ impl Dashboard {
         let diff_focused = self.diff.as_ref().is_some_and(|diff| diff.focused);
         let keys = if repos.is_empty() {
             " r refresh  q quit"
+        } else if !diff_focused
+            && ((self.log_collapsed && self.active_list == ListPane::History)
+                || (self.repositories_collapsed && self.active_list == ListPane::Repositories))
+        {
+            " Tab focus  + expand  r refresh  q"
+        } else if self.log_collapsed {
+            " Tab focus  j/k move  3+ expand Log"
         } else if diff_focused && area.width >= 64 {
             " Tab focus  j/k scroll  PgUp/PgDn  ←/→ pan  [] file  Esc close"
         } else if diff_focused {
@@ -467,14 +521,20 @@ impl Dashboard {
 
         let repos_focused = !diff_focused && self.active_list == ListPane::Repositories;
         let files_focused = !diff_focused && self.active_list == ListPane::Files;
-        let layout = if self.wide_available {
-            self.layout
-        } else {
-            PaneLayout::Compact
+        let layout = match (self.wide_available, self.layout) {
+            (false, _) => PaneLayout::Compact,
+            (true, _) if self.repositories_collapsed && self.log_collapsed => PaneLayout::Compact,
+            (true, PaneLayout::Split) if self.repositories_collapsed => PaneLayout::Compact,
+            (true, PaneLayout::Wide) if self.log_collapsed => PaneLayout::Split,
+            (_, layout) => layout,
         };
         let (repo_area, details, main) = if layout == PaneLayout::Split {
-            let [top, main] =
-                Layout::vertical([Constraint::Fill(1), Constraint::Fill(1)]).areas(body);
+            let history = if self.log_collapsed {
+                Constraint::Length(3)
+            } else {
+                Constraint::Fill(1)
+            };
+            let [top, main] = Layout::vertical([Constraint::Fill(1), history]).areas(body);
             let [list, files] = Layout::horizontal([Constraint::Fill(1), Constraint::Fill(2)])
                 .spacing(1)
                 .areas(top);
@@ -486,23 +546,33 @@ impl Dashboard {
             ])
             .spacing(1)
             .areas(body);
-            let max_files = repos
-                .iter()
-                .filter(|repo| matches!(state(repo), State::Dirty))
-                .map(|repo| file_count(repo.summary.status.as_ref().unwrap()))
-                .max()
-                .unwrap_or_default();
-            let [list, files] = sidebar_areas(sidebar, max_files, repos.len());
+            let [list, files] = if self.repositories_collapsed {
+                Layout::vertical([Constraint::Length(3), Constraint::Min(0)]).areas(sidebar)
+            } else {
+                let max_files = repos
+                    .iter()
+                    .filter(|repo| matches!(state(repo), State::Dirty))
+                    .map(|repo| file_count(repo.summary.status.as_ref().unwrap()))
+                    .max()
+                    .unwrap_or_default();
+                sidebar_areas(sidebar, max_files, repos.len())
+            };
             (list, files, main)
         } else {
             let main_height = match body.height {
                 6 => 2,
                 7..=11 => 3,
+                _ if self.log_collapsed => 3,
                 height => (height / 2).min(height - 8),
             };
             let [top, main] =
                 Layout::vertical([Constraint::Min(0), Constraint::Length(main_height)]).areas(body);
-            let list_height = usize::from(top.height / 2).min(repos.len() + 2) as u16;
+            let limit = if self.repositories_collapsed {
+                3
+            } else {
+                repos.len() + 2
+            };
+            let list_height = usize::from(top.height / 2).min(limit) as u16;
             let [list, details] =
                 Layout::vertical([Constraint::Length(list_height), Constraint::Min(0)]).areas(top);
             (list, details, main)
@@ -521,8 +591,13 @@ impl Dashboard {
             let (kind, path) = file_at(repo, self.files.selected).unwrap();
             diff.draw(frame, main, kind, path);
         } else {
-            self.log
-                .draw(frame, main, repo, self.active_list == ListPane::History);
+            self.log.draw(
+                frame,
+                main,
+                repo,
+                self.active_list == ListPane::History,
+                self.log_collapsed,
+            );
         }
         self.mouse_areas.main = main;
         self.mouse_areas.repositories = repo_area;
@@ -533,6 +608,12 @@ impl Dashboard {
         let start = self.selected.saturating_sub(anchor).min(repos.len() - rows);
         frame.render_widget(repositories, repo_area);
         draw_list_indicators(frame, repo_area, list, start, self.selected, repos.len());
+        for (pane, collapsed) in [
+            (repo_area, self.repositories_collapsed),
+            (main, self.log_collapsed),
+        ] {
+            frame.render_widget(if collapsed { "[+]" } else { "[-]" }, indicator_area(pane));
+        }
         self.mouse_areas.rows = Rect {
             height: rows as u16,
             ..list
@@ -544,6 +625,10 @@ impl Dashboard {
             draw_repository(frame, row, repo, start + i == self.selected, multiple);
         }
     }
+}
+
+fn indicator_area(pane: Rect) -> Rect {
+    Rect::new(pane.right().saturating_sub(4), pane.y, 3, 1)
 }
 
 fn pane_borders(area: Rect) -> Borders {
@@ -583,7 +668,8 @@ fn draw_list_indicators(
     } else {
         area.bottom() - 1
     };
-    let footer = Rect::new(area.x + 2, y, area.width - 4, 1);
+    let right = if area.height < 3 { 5 } else { 2 };
+    let footer = Rect::new(area.x + 2, y, area.width - 2 - right, 1);
     frame.render_widget(Line::from(position).right_aligned(), footer);
 }
 
