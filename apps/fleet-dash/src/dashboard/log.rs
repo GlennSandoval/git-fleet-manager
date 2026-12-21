@@ -19,6 +19,7 @@ pub(super) struct Log {
     path: PathBuf,
     head: String,
     showing_stashes: bool,
+    stashes_dirty: bool,
     log_tab: Rect,
     stash_tab: Rect,
     left: u16,
@@ -58,7 +59,7 @@ impl Log {
 
     pub(super) fn invalidate_stashes(&mut self) {
         if self.showing_stashes {
-            self.path.clear();
+            self.stashes_dirty = true;
         }
     }
 
@@ -68,7 +69,12 @@ impl Log {
 
     pub(super) fn poll(&mut self) {
         if self.worker.as_ref().is_some_and(JoinHandle::is_finished) {
-            let worker = self.worker.take().unwrap();
+            self.finish();
+        }
+    }
+
+    pub(super) fn finish(&mut self) {
+        if let Some(worker) = self.worker.take() {
             self.entries = Some(
                 worker
                     .join()
@@ -113,6 +119,9 @@ impl Log {
         let body = block.inner(area);
         frame.render_widget(block, area);
         if repo.stale {
+            if self.showing_stashes {
+                self.path.clear();
+            }
             return frame.render_widget("Repository data is stale".red(), body);
         }
         if self.showing_stashes {
@@ -161,13 +170,23 @@ impl Log {
 
     fn draw_stashes(&mut self, frame: &mut Frame, body: Rect, repo: &MonitoredRepository) {
         match repo.summary.stash_count {
-            Ok(0) => return frame.render_widget("No stashes".dark_gray(), body),
-            Err(_) => return frame.render_widget("Stash unavailable".red(), body),
+            Ok(0) => {
+                self.path.clear();
+                return frame.render_widget("No stashes".dark_gray(), body);
+            }
+            Err(_) => {
+                self.path.clear();
+                return frame.render_widget("Stash unavailable".red(), body);
+            }
             Ok(_) => {}
         }
-        if self.worker.is_none() && self.path != repo.path {
-            self.path.clone_from(&repo.path);
+        if self.path != repo.path {
             self.entries = None;
+            self.stashes_dirty = true;
+        }
+        if self.worker.is_none() && self.stashes_dirty {
+            self.path.clone_from(&repo.path);
+            self.stashes_dirty = false;
             let path = self.path.clone();
             self.worker = Some(thread::spawn(move || stashes(path).map(Entries::Stashes)));
         }

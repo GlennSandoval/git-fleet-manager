@@ -633,36 +633,93 @@ fn numbered_lists_route_movement_and_keep_their_selection_across_resizes() {
     assert!(screen(&mut app, 34, 8).contains("› api"));
 }
 
-#[test]
-fn opens_the_selected_comparison_and_follows_the_file_across_refreshes() {
-    use std::{fs, path::PathBuf, process::Command};
+struct TempRepo(std::path::PathBuf);
 
-    struct TempRepo(PathBuf);
-    impl Drop for TempRepo {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
+impl TempRepo {
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("fleet-dash-{name}-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let temp = Self(root);
+        temp.git(&["init", "-q"]);
+        temp
     }
 
-    let root = std::env::temp_dir().join(format!("fleet-dash-diff-{}", std::process::id()));
-    fs::create_dir(&root).unwrap();
-    let temp = TempRepo(root);
-    let root = &temp.0;
-    let git = |args: &[&str]| {
-        let result = Command::new("git")
+    fn git(&self, args: &[&str]) {
+        let result = std::process::Command::new("git")
             .arg("-C")
-            .arg(root)
+            .arg(&self.0)
             .args(args)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .output()
             .unwrap();
         assert!(result.status.success(), "{:?}", result.stderr);
+    }
+}
+
+impl Drop for TempRepo {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn stash_refresh_keeps_rows_visible_until_the_replacement_is_ready() {
+    let temp = TempRepo::new("stash");
+    temp.git(&["config", "user.name", "Test"]);
+    temp.git(&["config", "user.email", "test@example.com"]);
+    temp.git(&["commit", "--allow-empty", "-qm", "initial"]);
+    let stash = |message: &str| {
+        std::fs::write(temp.0.join("file"), message).unwrap();
+        temp.git(&["stash", "push", "-uqm", message]);
     };
-    git(&["init", "-q"]);
+    let snapshot = |count| {
+        let mut entry = repo("api", Status::default());
+        entry.path = temp.0.clone();
+        Arc::get_mut(&mut entry.summary).unwrap().stash_count = Ok(count);
+        MonitorSnapshot {
+            repositories: vec![entry],
+            ..Default::default()
+        }
+    };
+    stash("original work");
+    let mut app = Dashboard::default();
+    app.update(snapshot(1));
+    app.key(KeyCode::Char('3'));
+    app.key(KeyCode::Char(']'));
+    assert!(screen(&mut app, 100, 24).contains("Loading stashes"));
+    app.log.finish();
+    let loaded = screen(&mut app, 100, 24);
+    assert!(loaded.contains("original work"), "{loaded}");
+
+    temp.git(&["stash", "drop", "-q"]);
+    stash("replacement work");
+    app.update(snapshot(1));
+    assert_eq!(screen(&mut app, 100, 24), loaded);
+    app.log.finish();
+    let refreshed = screen(&mut app, 100, 24);
+    assert!(refreshed.contains("replacement work"), "{refreshed}");
+    assert!(!refreshed.contains("original work"));
+
+    temp.git(&["stash", "drop", "-q"]);
+    app.update(snapshot(0));
+    assert!(screen(&mut app, 100, 24).contains("No stashes"));
+    stash("new work");
+    app.update(snapshot(1));
+    assert!(screen(&mut app, 100, 24).contains("Loading stashes"));
+    app.log.finish();
+    assert!(screen(&mut app, 100, 24).contains("new work"));
+}
+
+#[test]
+fn opens_the_selected_comparison_and_follows_the_file_across_refreshes() {
+    use std::fs;
+
+    let temp = TempRepo::new("diff");
+    let root = &temp.0;
     fs::write(root.join("edited"), "in index\n").unwrap();
     fs::write(root.join("gone"), "removed\n").unwrap();
-    git(&["add", "edited", "gone"]);
+    temp.git(&["add", "edited", "gone"]);
     fs::write(root.join("edited"), "on disk\n").unwrap();
     fs::remove_file(root.join("gone")).unwrap();
     fs::write(root.join("new file"), "first\nsecond\nlast\n").unwrap();
