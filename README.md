@@ -31,8 +31,10 @@ list to change the selection or over the files to select a changed file.
 In wide mode, the left column shows the fleet and the selected repository's
 files. The right pane has two tabs: Log shows recent commits and Stash lists
 the selected repository's stashes, newest first.
-Press `l` (lowercase L) to switch between wide and compact layouts when both
-fit. Compact mode stacks Repositories, Files and Log/Stash from top to bottom.
+Press `l` (lowercase L) to cycle through wide, compact and split layouts.
+Compact mode stacks Repositories, Files and Log/Stash from top to bottom.
+Split mode puts Repositories on the left third of the top row and Files on
+the right two thirds. Log/Stash spans the full width below them.
 Narrow or short terminals always use compact mode. When you enlarge the
 terminal, the dashboard restores your choice for this session.
 
@@ -50,8 +52,7 @@ The Repositories and Files borders show the selected row and total, for
 example `3 of 12`. A `▐` on the right border shows your scroll position in
 a list or diff when there are more rows than fit on screen.
 
-Click a file or press Enter to open its diff in place of the log. In compact
-mode, the diff opens below Files instead. Use `[`/`]`
+Click a file or press Enter to open its diff in the Log/Stash pane. Use `[`/`]`
 or click another file to switch diffs. Staged rows compare the index with
 `HEAD`; unstaged rows compare the working tree with the index. A file
 can appear in both groups. Deleted files show removed lines, and untracked

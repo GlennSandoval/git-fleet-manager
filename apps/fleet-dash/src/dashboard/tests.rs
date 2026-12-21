@@ -463,6 +463,16 @@ fn layout_toggle_preserves_history_focus_and_tab_across_resizes() {
     let compact = screen(&mut app, 100, 24);
     assert!(compact.find("[2]─Files").unwrap() < compact.find("Log - Stash").unwrap());
     assert!(app.key(toggle));
+    let split = screen(&mut app, 100, 24);
+    let top = split.lines().next().unwrap();
+    assert!(top.contains("[1]─Repositories") && top.contains("[2]─Files"));
+    assert_eq!(app.mouse_areas.repositories.width, 33);
+    assert_eq!(app.mouse_areas.details.width, 66);
+    assert_eq!(app.mouse_areas.main.width, 100);
+    assert!(app.mouse_areas.main.y > 0 && split.contains("No stashes"));
+    screen(&mut app, 79, 15);
+    assert_eq!(screen(&mut app, 100, 24), split);
+    assert!(app.key(toggle));
     let wide = screen(&mut app, 100, 24);
     assert!(wide.lines().next().unwrap().contains("Log - Stash"));
     assert!(wide.contains("No stashes"));
@@ -657,6 +667,11 @@ fn opens_the_selected_comparison_and_follows_the_file_across_refreshes() {
     let compact = screen(&mut app, 80, 24);
     assert!(!compact.lines().next().unwrap().contains("[3]─Diff"));
     assert!(compact.contains("[3]─Diff") && compact.contains("+in index"));
+    assert!(app.diff.as_ref().unwrap().focused);
+    assert!(app.key(KeyCode::Char('l')));
+    let split = screen(&mut app, 80, 24);
+    assert!(split.lines().next().unwrap().contains("[2]─Files"));
+    assert!(split.contains("[3]─Diff") && split.contains("+in index"));
     assert!(app.diff.as_ref().unwrap().focused);
     assert!(app.key(KeyCode::Char('l')));
     let view = screen(&mut app, 80, 24);

@@ -25,9 +25,17 @@ pub(super) struct Dashboard {
     difftastic: bool,
     log: log::Log,
     wide_available: bool,
-    prefer_compact: bool,
+    layout: PaneLayout,
     clicked_row: Option<usize>,
     mouse_areas: MouseAreas,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum PaneLayout {
+    #[default]
+    Wide,
+    Compact,
+    Split,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -206,14 +214,14 @@ impl Dashboard {
         self.diff.as_ref().is_some_and(DiffView::pending) || self.log.pending()
     }
 
-    fn wide(&self) -> bool {
-        self.wide_available && !self.prefer_compact
-    }
-
     pub(super) fn key(&mut self, key: KeyCode) -> bool {
         match (key, self.diff.as_mut()) {
             (KeyCode::Char('l'), _) if self.wide_available => {
-                self.prefer_compact = !self.prefer_compact;
+                self.layout = match self.layout {
+                    PaneLayout::Wide => PaneLayout::Compact,
+                    PaneLayout::Compact => PaneLayout::Split,
+                    PaneLayout::Split => PaneLayout::Wide,
+                };
             }
             (KeyCode::Tab, _) if self.snapshot.repositories.is_empty() => return false,
             (KeyCode::Tab, Some(diff)) if diff.focused => self.focus_list(ListPane::Repositories),
@@ -403,8 +411,19 @@ impl Dashboard {
 
         let repos_focused = !diff_focused && self.active_list == ListPane::Repositories;
         let files_focused = !diff_focused && self.active_list == ListPane::Files;
-        let wide = self.wide();
-        let (repo_area, details, main) = if wide {
+        let layout = if self.wide_available {
+            self.layout
+        } else {
+            PaneLayout::Compact
+        };
+        let (repo_area, details, main) = if layout == PaneLayout::Split {
+            let [top, main] =
+                Layout::vertical([Constraint::Fill(1), Constraint::Fill(1)]).areas(body);
+            let [list, files] = Layout::horizontal([Constraint::Fill(1), Constraint::Fill(2)])
+                .spacing(1)
+                .areas(top);
+            (list, files, main)
+        } else if layout == PaneLayout::Wide {
             let [sidebar, main] = Layout::horizontal([
                 Constraint::Length((body.width / 3).max(36)),
                 Constraint::Min(0),
@@ -434,7 +453,14 @@ impl Dashboard {
         };
         let repositories =
             panel("─[1]─Repositories", repos_focused).borders(pane_borders(repo_area));
-        draw_files(frame, details, repo, &mut self.files, files_focused, wide);
+        draw_files(
+            frame,
+            details,
+            repo,
+            &mut self.files,
+            files_focused,
+            layout != PaneLayout::Compact,
+        );
         if let Some(diff) = &mut self.diff {
             let (kind, path) = file_at(repo, self.files.selected).unwrap();
             diff.draw(frame, main, kind, path);

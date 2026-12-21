@@ -26,7 +26,7 @@ const USAGE: &str = "Usage: fleet-dash [--depth N] [DIRECTORY ...]
 Watch local Git repositories under one or more non-overlapping directories.
 Defaults to the current directory and a search depth of 2 (root = 0).
 
-Press l to switch between wide and compact layouts when both fit.
+Press l to cycle through wide, compact and split layouts when space allows.
 Press Tab to cycle panes, or 1 for Repositories, 2 for Files or 3 for Log/Stash or Diff.
 Use [ and ] to switch tabs in Log/Stash or select a file in other panes.
 In Log, use Left/Right to pan across long commit lines.
