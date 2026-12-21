@@ -1,7 +1,11 @@
 use std::{sync::Arc, time::SystemTime};
 
 use fleet_core::{Activity, ActivityBucket, Commit, Repository, RepositoryId, Upstream};
-use ratatui::{Terminal, backend::TestBackend};
+use ratatui::{
+    Terminal,
+    backend::TestBackend,
+    style::{Color, Modifier},
+};
 
 use super::*;
 
@@ -101,12 +105,13 @@ fn wheel_and_page_keys_scroll_repository_rows() {
     let view = screen(&mut app, 100, 17);
     let rows = view.lines().filter(|line| line.contains("→ main")).count();
     assert!(rows > 1);
-    let range = format!("1–{rows}/20");
-    assert!(view.lines().next().unwrap().contains(&range));
+    assert!(view.contains("1 of 20─╯"));
+    assert!(view.lines().nth(1).unwrap().contains("●▐"));
     app.mouse(mouse(MouseEventKind::ScrollDown, 2, 1));
     let view = screen(&mut app, 100, 17);
-    let range = format!("2–{}/20", rows + 1);
-    assert!(view.lines().next().unwrap().contains(&range));
+    assert!(view.contains("2 of 20─╯"));
+    assert!(view.lines().nth(1).unwrap().contains("●│"));
+    assert!(view.lines().nth(2).unwrap().contains("●▐"));
     assert!(view.lines().nth(1).unwrap().contains("› project-1 "));
     app.key(KeyCode::PageDown);
     let view = screen(&mut app, 100, 17);
@@ -115,9 +120,11 @@ fn wheel_and_page_keys_scroll_repository_rows() {
     app.key(KeyCode::PageUp);
     assert!(screen(&mut app, 100, 17).contains("› project-1 "));
     let compact = screen(&mut app, 34, 8);
-    assert!(compact.lines().next().unwrap().contains("2–2/20"));
+    assert!(compact.lines().next().unwrap().ends_with("2 of 20─╮"));
+    assert!(!compact.contains('▐'));
     let expanded = screen(&mut app, 100, 40);
-    assert!(!expanded.lines().next().unwrap().contains("/20"));
+    assert!(expanded.contains("2 of 20─╯"));
+    assert!(!expanded.contains('▐'));
 }
 
 #[test]
@@ -179,6 +186,44 @@ fn wheel_scrolls_only_the_target_pane_and_selection_resets_file_scroll() {
     app.mouse(mouse(MouseEventKind::ScrollUp, 1, 1));
     let view = screen(&mut app, 34, 8);
     assert!(view.contains("› api") && view.contains("first"));
+}
+
+#[test]
+fn file_scrollbar_tracks_file_rows_without_covering_metadata_or_the_last_file() {
+    let mut app = Dashboard::default();
+    let status = Status {
+        untracked: (0..12).map(|i| format!("file-{i}").into()).collect(),
+        ..Default::default()
+    };
+    app.update(MonitorSnapshot {
+        repositories: vec![repo("api", status)],
+        ..Default::default()
+    });
+    let view = screen(&mut app, 60, 22);
+    assert!(view.contains("1 of 12─╯"));
+    assert!(
+        view.lines()
+            .find(|l| l.contains("file-0"))
+            .unwrap()
+            .ends_with('▐')
+    );
+    assert!(
+        view.lines()
+            .find(|l| l.contains("12 untracked"))
+            .unwrap()
+            .ends_with('│')
+    );
+    app.key(KeyCode::Char('2'));
+    for _ in 1..12 {
+        app.key(KeyCode::Down);
+    }
+    let view = screen(&mut app, 60, 22);
+    assert!(view.contains("12 of 12─╯"));
+    let last = view
+        .lines()
+        .find(|l| l.contains("› untracked  file-11"))
+        .unwrap();
+    assert!(last.ends_with('▐'));
 }
 
 #[test]
@@ -331,13 +376,14 @@ fn narrow_panes_keep_the_repository_end_of_long_paths() {
         ..Default::default()
     });
     let view = screen(&mut app, 40, 12);
-    let files = view.lines().find(|row| row.contains("[2] Files")).unwrap();
+    let files = view.lines().find(|row| row.contains("[2]─Files")).unwrap();
     assert!(!files.contains("payment"), "{view}");
     assert!(view.contains("checkout/payment"), "{view}");
-    assert!(
-        view.lines()
-            .any(|line| line.trim_end_matches('│').trim_end().ends_with("0 untracked"))
-    );
+    assert!(view.lines().any(|line| {
+        line.trim_end_matches('│')
+            .trim_end()
+            .ends_with("0 untracked")
+    }));
 }
 
 #[test]
@@ -398,13 +444,13 @@ fn layout_toggle_preserves_history_focus_and_tab_across_resizes() {
     });
     let toggle = KeyCode::Char('l');
     let wide = screen(&mut app, 80, 15);
-    assert!(wide.contains("Log │ Stash") && wide.contains("l layout"));
+    assert!(wide.contains("Log - Stash") && wide.contains("l layout"));
     app.key(KeyCode::Char('3'));
     assert!(app.key(toggle));
     let compact = screen(&mut app, 80, 15);
-    assert!(compact.find("[2] Files").unwrap() < compact.find("Log │ Stash").unwrap());
+    assert!(compact.find("[2]─Files").unwrap() < compact.find("Log - Stash").unwrap());
     assert!(compact.contains("l layout"));
-    for (left, right) in [('┌', '┐'), ('└', '┘')] {
+    for (left, right) in [('╭', '╮'), ('╰', '╯')] {
         let borders = compact
             .lines()
             .filter(|row| row.starts_with(left) && row.ends_with(right));
@@ -415,13 +461,44 @@ fn layout_toggle_preserves_history_focus_and_tab_across_resizes() {
     assert!(narrow.contains("No stashes") && !narrow.contains("l layout"));
     assert!(!app.key(toggle));
     let compact = screen(&mut app, 100, 24);
-    assert!(compact.find("[2] Files").unwrap() < compact.find("Log │ Stash").unwrap());
+    assert!(compact.find("[2]─Files").unwrap() < compact.find("Log - Stash").unwrap());
     assert!(app.key(toggle));
     let wide = screen(&mut app, 100, 24);
-    assert!(wide.lines().next().unwrap().contains("Log │ Stash"));
+    assert!(wide.lines().next().unwrap().contains("Log - Stash"));
     assert!(wide.contains("No stashes"));
     let short = screen(&mut app, 80, 14);
-    assert!(short.find("[2] Files").unwrap() < short.find("Log │ Stash").unwrap());
+    assert!(short.find("[2]─Files").unwrap() < short.find("Log - Stash").unwrap());
+}
+
+#[test]
+fn only_the_selected_tab_is_green_and_focus_makes_it_bold() {
+    let mut app = Dashboard::default();
+    app.update(MonitorSnapshot {
+        repositories: vec![repo("api", Status::default())],
+        ..Default::default()
+    });
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    for (key, active, bold) in [
+        (None, "L", false),
+        (Some('3'), "L", true),
+        (Some(']'), "S", true),
+    ] {
+        if let Some(key) = key {
+            app.key(KeyCode::Char(key));
+        }
+        terminal.draw(|f| app.draw(f, false)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let pane = app.mouse_areas.main;
+        for (offset, name) in [(6, "L"), (12, "S")] {
+            let cell = &buffer[(pane.x + offset, pane.y)];
+            assert_eq!(cell.symbol(), name);
+            assert_eq!(cell.fg == Color::Green, name == active);
+            assert_eq!(
+                cell.modifier.contains(Modifier::BOLD),
+                bold && name == active
+            );
+        }
+    }
 }
 
 #[test]
@@ -439,7 +516,7 @@ fn history_tabs_follow_focus_and_leave_files_selected() {
     });
     let view = screen(&mut app, 100, 24);
     assert_eq!(view.matches("Stash").count(), 1);
-    assert!(view.lines().next().unwrap().contains("Log │ Stash"));
+    assert!(view.lines().next().unwrap().contains("Log - Stash"));
     assert!(!view.contains("No stashes"));
     let left = MouseEventKind::Down(MouseButton::Left);
     app.mouse(mouse(left, 99, 0));
@@ -487,7 +564,7 @@ fn numbered_lists_route_movement_and_keep_their_selection_across_resizes() {
     });
     let view = screen(&mut app, 100, 24);
     assert!(
-        view.contains("[1] Repositories") && view.contains("[2] Files"),
+        view.contains("[1]─Repositories") && view.contains("[2]─Files"),
         "{view}"
     );
     assert!(view.contains("[3]") && app.key(KeyCode::Char('3')));
@@ -495,7 +572,7 @@ fn numbered_lists_route_movement_and_keep_their_selection_across_resizes() {
     app.key(KeyCode::Down);
     let view = screen(&mut app, 34, 8);
     assert!(
-        view.contains("[2] Files") && view.contains("› untracked  last"),
+        view.contains("[2]─Files") && view.contains("› untracked  last"),
         "{view}"
     );
     app.key(KeyCode::Char('1'));
@@ -565,7 +642,7 @@ fn opens_the_selected_comparison_and_follows_the_file_across_refreshes() {
     let view = screen(&mut app, 80, 24);
     let heading = view.lines().next().unwrap();
     assert!(
-        heading.contains("[1] Repositories") && heading.contains("[3] Diff"),
+        heading.contains("[1]─Repositories") && heading.contains("[3]─Diff"),
         "{view}"
     );
     assert!(
@@ -578,12 +655,12 @@ fn opens_the_selected_comparison_and_follows_the_file_across_refreshes() {
     );
     assert!(app.key(KeyCode::Char('l')));
     let compact = screen(&mut app, 80, 24);
-    assert!(!compact.lines().next().unwrap().contains("[3] Diff"));
-    assert!(compact.contains("[3] Diff") && compact.contains("+in index"));
+    assert!(!compact.lines().next().unwrap().contains("[3]─Diff"));
+    assert!(compact.contains("[3]─Diff") && compact.contains("+in index"));
     assert!(app.diff.as_ref().unwrap().focused);
     assert!(app.key(KeyCode::Char('l')));
     let view = screen(&mut app, 80, 24);
-    assert!(view.lines().next().unwrap().contains("[3] Diff"));
+    assert!(view.lines().next().unwrap().contains("[3]─Diff"));
     let row = view
         .lines()
         .position(|s| s.contains("unstaged   edited"))
@@ -641,7 +718,7 @@ fn opens_the_selected_comparison_and_follows_the_file_across_refreshes() {
     );
     app.key(KeyCode::Char('1'));
     let view = screen(&mut app, 34, 8);
-    for title in ["[1] Repositories", "[2] Files", "[3] Diff"] {
+    for title in ["[1]─Repositories", "[2]─Files", "[3]─Diff"] {
         assert!(view.contains(title), "{view}");
     }
     assert!(!app.key(KeyCode::PageDown));
@@ -672,7 +749,7 @@ fn opens_the_selected_comparison_and_follows_the_file_across_refreshes() {
     app.update(snapshot());
     let view = screen(&mut app, 80, 16);
     assert!(
-        view.contains("› project") && view.contains(" Log ") && !view.contains(" Diff "),
+        view.contains("› project") && view.contains("─Log - Stash") && !view.contains("─Diff"),
         "{view}"
     );
 }

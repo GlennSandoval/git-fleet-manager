@@ -18,13 +18,16 @@ use ratatui::{
 use super::FileKind;
 
 pub(super) fn has_difftastic() -> bool {
-    Command::new("difft").arg("-V").output().is_ok_and(|output| {
-        output.status.success()
-            && String::from_utf8_lossy(&output.stdout)
-                .split_whitespace()
-                .next()
-                .is_some_and(|name| name.eq_ignore_ascii_case("difftastic"))
-    })
+    Command::new("difft")
+        .arg("-V")
+        .output()
+        .is_ok_and(|output| {
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout)
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("difftastic"))
+        })
 }
 
 struct Patch {
@@ -117,7 +120,7 @@ impl DiffView {
         if self.worker.as_ref().is_some_and(JoinHandle::is_finished) {
             self.finish();
         }
-        let mut block = super::panel(" [3] Diff ", self.focused).title_top(Line::from(vec![
+        let mut block = super::panel("─[3]─Diff", self.focused).title_top(Line::from(vec![
             " ".into(),
             kind.label(),
             " ".into(),
@@ -141,6 +144,7 @@ impl DiffView {
             Some(Ok(patch)) => {
                 let height = usize::from(body.height);
                 self.top = self.top.min(patch.lines.saturating_sub(height));
+                super::draw_scrollbar(frame, body, self.top, patch.lines);
                 let lines: Vec<_> = patch
                     .text
                     .lines()
@@ -206,7 +210,10 @@ fn difft_line(mut text: &str) -> Line<'_> {
 fn difftastic_colours_reset_and_other_controls_stay_visible() {
     let line = difft_line("\x1b[91;1mold\x1b[0m → \x1b[92mnew\x1b[2J");
     assert_eq!(line.to_string(), "old → new\\u{1b}[2J");
-    assert_eq!(line.spans[0].style, Style::new().fg(Color::Indexed(9)).bold());
+    assert_eq!(
+        line.spans[0].style,
+        Style::new().fg(Color::Indexed(9)).bold()
+    );
     assert_eq!(line.spans[1].style, Style::default());
     assert_eq!(line.spans[2].style.fg, Some(Color::Indexed(10)));
 }

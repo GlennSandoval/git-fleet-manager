@@ -10,9 +10,9 @@ use fleet_watch::{MonitorSnapshot, MonitoredRepository};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Position, Rect},
-    style::{Color, Stylize},
+    style::{Style, Stylize},
     text::{Line, Span},
-    widgets::{Block, Borders, Paragraph, Wrap},
+    widgets::{Block, BorderType, Borders, Paragraph, Wrap},
 };
 
 #[derive(Default)]
@@ -29,8 +29,6 @@ pub(super) struct Dashboard {
     clicked_row: Option<usize>,
     mouse_areas: MouseAreas,
 }
-
-const FILES_TITLE: &str = " [2] Files ";
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum ListPane {
@@ -396,7 +394,7 @@ impl Dashboard {
             };
             frame.render_widget(
                 Paragraph::new(message)
-                    .block(panel(" Repositories ", true))
+                    .block(panel("─Repositories", true))
                     .wrap(Wrap { trim: true }),
                 body,
             );
@@ -405,9 +403,8 @@ impl Dashboard {
 
         let repos_focused = !diff_focused && self.active_list == ListPane::Repositories;
         let files_focused = !diff_focused && self.active_list == ListPane::Files;
-        let mut repositories = panel(" [1] Repositories ", repos_focused);
-        let file_panel = panel(FILES_TITLE, files_focused);
-        let (repo_area, details, main) = if self.wide() {
+        let wide = self.wide();
+        let (repo_area, details, main) = if wide {
             let [sidebar, main] = Layout::horizontal([
                 Constraint::Length((body.width / 3).max(36)),
                 Constraint::Min(0),
@@ -421,7 +418,6 @@ impl Dashboard {
                 .max()
                 .unwrap_or_default();
             let [list, files] = sidebar_areas(sidebar, max_files, repos.len());
-            draw_files(frame, files, repo, &mut self.files, file_panel);
             (list, files, main)
         } else {
             let main_height = match body.height {
@@ -434,11 +430,11 @@ impl Dashboard {
             let list_height = usize::from(top.height / 2).min(repos.len() + 2) as u16;
             let [list, details] =
                 Layout::vertical([Constraint::Length(list_height), Constraint::Min(0)]).areas(top);
-            repositories = repositories.borders(pane_borders(list));
-            let file_panel = file_panel.borders(pane_borders(details));
-            draw_details(frame, details, repo, &mut self.files, file_panel);
             (list, details, main)
         };
+        let repositories =
+            panel("─[1]─Repositories", repos_focused).borders(pane_borders(repo_area));
+        draw_files(frame, details, repo, &mut self.files, files_focused, wide);
         if let Some(diff) = &mut self.diff {
             let (kind, path) = file_at(repo, self.files.selected).unwrap();
             diff.draw(frame, main, kind, path);
@@ -453,11 +449,8 @@ impl Dashboard {
         // Keep the clicked row under the pointer instead of recentring the list.
         let anchor = self.clicked_row.unwrap_or(rows / 2).min(rows - 1);
         let start = self.selected.saturating_sub(anchor).min(repos.len() - rows);
-        if rows < repos.len() {
-            let range = format!(" {}–{}/{} ", start + 1, start + rows, repos.len());
-            repositories = repositories.title_top(Line::from(range).right_aligned());
-        }
         frame.render_widget(repositories, repo_area);
+        draw_list_indicators(frame, repo_area, list, start, self.selected, repos.len());
         self.mouse_areas.rows = Rect {
             height: rows as u16,
             ..list
@@ -479,16 +472,57 @@ fn pane_borders(area: Rect) -> Borders {
     }
 }
 
-fn panel<'a>(title: &'static str, focused: bool) -> Block<'a> {
-    let colour = if focused {
-        Color::LightGreen
+fn panel<'a>(title: impl Into<Line<'a>>, focused: bool) -> Block<'a> {
+    let style = if focused {
+        Style::new().green().bold()
     } else {
-        Color::DarkGray
+        Style::default()
     };
-    let title = title.fg(colour);
     Block::bordered()
-        .border_style(colour)
-        .title(if focused { title.bold() } else { title })
+        .border_type(BorderType::Rounded)
+        .border_style(style)
+        .title_style(style)
+        .title(title.into())
+}
+
+fn draw_list_indicators(
+    frame: &mut Frame,
+    area: Rect,
+    rows: Rect,
+    first: usize,
+    selected: usize,
+    total: usize,
+) {
+    draw_scrollbar(frame, rows, first, total);
+    let position = format!("{} of {total}", selected + 1);
+    // Short panes share their bottom edge with the next pane's title.
+    let y = if area.height < 3 {
+        area.y
+    } else {
+        area.bottom() - 1
+    };
+    let footer = Rect::new(area.x + 2, y, area.width - 4, 1);
+    frame.render_widget(Line::from(position).right_aligned(), footer);
+}
+
+fn draw_scrollbar(frame: &mut Frame, rows: Rect, first: usize, total: usize) {
+    let height = usize::from(rows.height);
+    if height < 2 || height >= total {
+        return;
+    }
+    let thumb = 1 + height * (height - 1) / total;
+    let travel = height - thumb;
+    let last = total - height;
+    // Reserve the bottom position for the final page, as in LazyGit.
+    let start = if first == last {
+        travel
+    } else {
+        (first * (travel - 1)).div_ceil(last)
+    };
+    let top = rows.y + start as u16;
+    for y in top..top + thumb as u16 {
+        frame.buffer_mut()[(rows.right(), y)].set_symbol("▐");
+    }
 }
 
 fn file_count(status: &Status) -> usize {
@@ -590,75 +624,49 @@ fn draw_files(
     area: Rect,
     repo: &MonitoredRepository,
     list: &mut FileList,
-    mut block: Block<'_>,
+    focused: bool,
+    wide: bool,
 ) {
-    let inner = block.inner(area);
-    let content = match &repo.summary.status {
-        _ if repo.stale => Paragraph::new(
-            format!(
-                "Stale: {}",
-                repo.error.as_deref().unwrap_or("status unavailable")
-            )
-            .red(),
-        ),
-        Err(_) => Paragraph::new("Status unavailable".red()),
-        Ok(status) => {
-            block = block.title_bottom(Line::from(file_counts(status)).right_aligned());
-            if status.is_clean() {
-                Paragraph::new("Working tree clean".dark_gray())
-            } else {
-                let mut lines = Vec::new();
-                let visible = append_files(&mut lines, status, list, usize::from(inner.height));
-                list.rows = Rect {
-                    height: visible as u16,
-                    ..inner
-                };
-                Paragraph::new(lines)
-            }
-        }
-    };
-    frame.render_widget(content.block(block), area);
-}
-
-fn draw_details(
-    frame: &mut Frame,
-    area: Rect,
-    repo: &MonitoredRepository,
-    list: &mut FileList,
-    block: Block<'_>,
-) {
+    let block = panel("─[2]─Files", focused).borders(pane_borders(area));
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let [info, files] = Layout::vertical([
-        Constraint::Length(u16::from(inner.height > 1)),
-        Constraint::Min(0),
-    ])
-    .areas(inner);
-    if let Some(error) = &repo.error {
-        let message = format!("Stale: {error}");
+    if repo.stale {
+        let error = repo.error.as_deref().unwrap_or("status unavailable");
+        let message = Paragraph::new(format!("Stale: {error}").red());
         frame.render_widget(
-            Paragraph::new(message.red()).wrap(Wrap { trim: true }),
-            info.union(files),
+            if wide {
+                message
+            } else {
+                message.wrap(Wrap { trim: true })
+            },
+            inner,
         );
         return;
     }
     let Ok(status) = &repo.summary.status else {
-        frame.render_widget("Status unavailable".red(), info);
+        frame.render_widget("Status unavailable".red(), inner);
         return;
     };
-    let mut summary = file_counts(status);
-    if let Ok(count) = repo.summary.stash_count {
-        let stashes = format!("  {count} stashes");
-        if summary.iter().map(Span::width).sum::<usize>() + stashes.len() <= usize::from(info.width)
-        {
-            summary.push(stashes.into());
+    let [info, mut files] = Layout::vertical([
+        Constraint::Length(u16::from(inner.height > 1)),
+        Constraint::Min(0),
+    ])
+    .areas(inner);
+    let mut summary = Line::from(file_counts(status));
+    if !wide {
+        if let Ok(count) = repo.summary.stash_count {
+            let stashes = format!("  {count} stashes");
+            if summary.width() + stashes.len() <= usize::from(info.width) {
+                summary.push_span(stashes);
+            }
         }
     }
-    frame.render_widget(Line::from(summary), info);
-    let mut lines = Vec::new();
-    let height = usize::from(files.height);
-    let metadata_rows = height.saturating_sub(usize::from(!status.is_clean()));
-    if metadata_rows > 0 && (area.width < 52 || status.is_clean()) {
+    frame.render_widget(summary, info);
+    if wide && status.is_clean() {
+        return frame.render_widget("Working tree clean".dark_gray(), files);
+    }
+    let metadata_rows = files.height.saturating_sub(u16::from(!status.is_clean()));
+    if !wide && metadata_rows > 0 && (area.width < 52 || status.is_clean()) {
         let tracking = match &repo.summary.upstream {
             Ok(Some(up)) => up
                 .reference
@@ -666,34 +674,30 @@ fn draw_details(
                 .unwrap_or(&up.reference),
             _ => "upstream",
         };
-        lines.push(Line::from(format!(
-            "{} · {tracking}: {}",
-            branch(repo),
-            sync(repo)
-        )));
+        let tracking = format!("{} · {tracking}: {}", branch(repo), sync(repo));
+        frame.render_widget(tracking, files);
+        files.y += 1;
+        files.height -= 1;
     }
-    let first = files.y + lines.len() as u16;
-    let available = height - lines.len();
-    let visible = append_files(&mut lines, status, list, available);
-    list.rows = Rect::new(files.x, first, files.width, visible as u16);
-    frame.render_widget(Paragraph::new(lines), files);
+    if !status.is_clean() {
+        draw_file_rows(frame, area, files, status, list);
+    }
 }
 
-fn append_files<'a>(
-    lines: &mut Vec<Line<'a>>,
-    status: &'a Status,
-    list: &mut FileList,
-    available: usize,
-) -> usize {
+fn draw_file_rows(frame: &mut Frame, area: Rect, rows: Rect, status: &Status, list: &mut FileList) {
     let count = file_count(status);
-    let show_range = available > 1 && count > available;
-    let limit = available - usize::from(show_range);
+    let limit = usize::from(rows.height);
     list.selected = list.selected.min(count.saturating_sub(1));
     list.offset = list
         .offset
         .max((list.selected + 1).saturating_sub(limit))
         .min(list.selected)
         .min(count.saturating_sub(limit));
+    list.rows = Rect {
+        height: count.min(limit) as u16,
+        ..rows
+    };
+    draw_list_indicators(frame, area, rows, list.offset, list.selected, count);
     for (i, (kind, path)) in files(status).skip(list.offset).take(limit).enumerate() {
         let selected = list.offset + i == list.selected;
         let marker = if selected {
@@ -707,19 +711,9 @@ fn append_files<'a>(
             "  ".into(),
             path.to_string_lossy().into(),
         ]);
-        lines.push(if selected { line.bold() } else { line });
+        let row = Rect::new(rows.x, rows.y + i as u16, rows.width, 1);
+        frame.render_widget(if selected { line.bold() } else { line }, row);
     }
-    if show_range {
-        lines.push(
-            Line::from(format!(
-                "[ / ]  {}–{} of {count}",
-                list.offset + 1,
-                list.offset + limit
-            ))
-            .dim(),
-        );
-    }
-    count.min(limit)
 }
 
 #[cfg(test)]

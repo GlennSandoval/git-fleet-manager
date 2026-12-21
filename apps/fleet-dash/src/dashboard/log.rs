@@ -72,17 +72,15 @@ impl Log {
         focused: bool,
     ) {
         let tab = |name: &'static str, active| {
-            if active {
-                name.light_cyan().bold().underlined()
-            } else {
-                name.dark_gray()
-            }
+            if active { name.green() } else { name.reset() }
         };
-        let block = super::panel(" [3] ", focused).title(Line::from(vec![
-            tab(" Log ", !self.showing_stashes),
-            "│".dark_gray(),
-            tab(" Stash ", self.showing_stashes),
-        ]));
+        let title = Line::from(vec![
+            "─[3]─".into(),
+            tab("Log", !self.showing_stashes),
+            " - ".reset(),
+            tab("Stash", self.showing_stashes),
+        ]);
+        let block = super::panel(title, focused);
         let block = if area.height < 3 {
             block.borders(super::pane_borders(area))
         } else {
