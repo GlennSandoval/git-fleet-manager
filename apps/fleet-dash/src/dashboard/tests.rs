@@ -583,7 +583,10 @@ fn clicking_history_labels_selects_tabs_in_each_layout() {
                 pane.y + y,
             ));
             assert!(app.active_list == ListPane::History);
-            assert_eq!(tab_color(&mut app, if stash { 12 } else { 6 }), Color::Green);
+            assert_eq!(
+                tab_color(&mut app, if stash { 12 } else { 6 }),
+                Color::Green
+            );
         }
         app.key(KeyCode::Char('l'));
     }

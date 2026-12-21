@@ -72,7 +72,9 @@ mod tests {
         assert_eq!(custom.fetch_interval_minutes.get(), 3);
         assert!(toml::from_str::<Config>("auto_fetch = 0").is_err());
         for value in ["0", "-1", "0.5", "'5'"] {
-            assert!(toml::from_str::<Config>(&format!("fetch_interval_minutes = {value}")).is_err());
+            assert!(
+                toml::from_str::<Config>(&format!("fetch_interval_minutes = {value}")).is_err()
+            );
         }
     }
 
