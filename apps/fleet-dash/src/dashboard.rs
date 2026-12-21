@@ -302,6 +302,7 @@ impl Dashboard {
                         diff.focused = true;
                     } else {
                         self.focus_list(ListPane::History);
+                        self.log.click_tab(pos);
                     }
                 } else {
                     return false;

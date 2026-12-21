@@ -481,6 +481,36 @@ fn layout_toggle_preserves_history_focus_and_tab_across_resizes() {
 }
 
 #[test]
+fn clicking_history_labels_selects_tabs_in_each_layout() {
+    let mut app = Dashboard::default();
+    app.update(MonitorSnapshot {
+        repositories: vec![repo("api", Status::default())],
+        ..Default::default()
+    });
+    for _ in 0..3 {
+        app.key(KeyCode::Char('1'));
+        screen(&mut app, 100, 24);
+        let pane = app.mouse_areas.main;
+        for (x, y, stash) in [
+            (16, 0, true),
+            (12, 0, true),
+            (10, 0, true),
+            (6, 1, true),
+            (8, 0, false),
+        ] {
+            app.mouse(mouse(
+                MouseEventKind::Down(MouseButton::Left),
+                pane.x + x,
+                pane.y + y,
+            ));
+            assert!(app.active_list == ListPane::History);
+            assert_eq!(screen(&mut app, 100, 24).contains("No stashes"), stash);
+        }
+        app.key(KeyCode::Char('l'));
+    }
+}
+
+#[test]
 fn only_the_selected_tab_is_green_and_focus_makes_it_bold() {
     let mut app = Dashboard::default();
     app.update(MonitorSnapshot {

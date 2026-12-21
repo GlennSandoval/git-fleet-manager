@@ -28,7 +28,7 @@ Defaults to the current directory and a search depth of 2 (root = 0).
 
 Press l to cycle through wide, compact and split layouts when space allows.
 Press Tab to cycle panes, or 1 for Repositories, 2 for Files or 3 for Log/Stash or Diff.
-Use [ and ] to switch tabs in Log/Stash or select a file in other panes.
+Click Log or Stash to select a tab. Use [ and ] to switch tabs or select a file in other panes.
 In Log, use Left/Right to pan across long commit lines.
 Use Up/Down or k/j to move. Press Enter or click a file to open its diff.
 The wheel moves through repositories, files or diff lines under the pointer.

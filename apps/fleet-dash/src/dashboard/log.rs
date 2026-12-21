@@ -8,7 +8,7 @@ use fleet_core::{Commit, Head, Stash, recent_commits, stashes};
 use fleet_watch::MonitoredRepository;
 use ratatui::{
     Frame,
-    layout::Rect,
+    layout::{Position, Rect},
     style::Stylize,
     text::{Line, Span},
     widgets::Paragraph,
@@ -19,6 +19,8 @@ pub(super) struct Log {
     path: PathBuf,
     head: String,
     showing_stashes: bool,
+    log_tab: Rect,
+    stash_tab: Rect,
     left: u16,
     worker: Option<JoinHandle<io::Result<Entries>>>,
     entries: Option<io::Result<Entries>>,
@@ -41,6 +43,17 @@ impl Log {
     pub(super) fn switch_tab(&mut self) {
         self.showing_stashes = !self.showing_stashes;
         self.path.clear();
+    }
+
+    pub(super) fn click_tab(&mut self, pos: Position) {
+        let inactive = if self.showing_stashes {
+            self.log_tab
+        } else {
+            self.stash_tab
+        };
+        if inactive.contains(pos) {
+            self.switch_tab();
+        }
     }
 
     pub(super) fn invalidate_stashes(&mut self) {
@@ -74,12 +87,19 @@ impl Log {
         let tab = |name: &'static str, active| {
             if active { name.green() } else { name.reset() }
         };
-        let title = Line::from(vec![
-            "─[3]─".into(),
-            tab("Log", !self.showing_stashes),
-            " - ".reset(),
-            tab("Stash", self.showing_stashes),
-        ]);
+        let prefix = Span::raw("─[3]─");
+        let log = tab("Log", !self.showing_stashes);
+        let separator = " - ".reset();
+        let stash = tab("Stash", self.showing_stashes);
+        let x = area.x + 1 + prefix.width() as u16;
+        self.log_tab = Rect::new(x, area.y, log.width() as u16, 1);
+        self.stash_tab = Rect::new(
+            self.log_tab.right() + separator.width() as u16,
+            area.y,
+            stash.width() as u16,
+            1,
+        );
+        let title = Line::from(vec![prefix, log, separator, stash]);
         let block = super::panel(title, focused);
         let block = if area.height < 3 {
             block.borders(super::pane_borders(area))
