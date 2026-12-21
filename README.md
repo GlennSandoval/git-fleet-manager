@@ -52,8 +52,11 @@ if present. `fleet-dash` tries `leaf`, then `glow`, then `bat` on your
 source. If none works, the tab shows plain text.
 When Leaf or Glow renders the README, left-click an underlined HTTP or HTTPS
 link. By default (`open_links = "auto"`), local clicks open the default
-browser. In SSH sessions or when Rex cannot confirm that all connected apps
-are local, the dashboard shows the URL instead. Press Esc to close it.
+browser. If a single remote Rex app is connected, the link opens on that
+device instead. This requires Remote Control on the Rex client.
+
+In SSH sessions, when the destination is ambiguous, or when Rex cannot open
+the link, the dashboard shows the URL instead. Press Esc to close it.
 
 Set `open_links = "never"` in `~/.config/fleet-dash/config.toml` to always
 show URLs, or `"always"` to open the browser on the machine running

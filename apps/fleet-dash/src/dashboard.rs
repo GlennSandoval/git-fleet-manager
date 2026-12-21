@@ -338,9 +338,7 @@ impl Dashboard {
                     } else {
                         self.focus_list(ListPane::History);
                         if let Some(url) = self.log.click(pos) {
-                            if !browser::allowed(self.open_links)
-                                || open::that_detached(url.as_ref()).is_err()
-                            {
+                            if !browser::open_link(self.open_links, &url) {
                                 self.link_preview = Some(url);
                             }
                         }
