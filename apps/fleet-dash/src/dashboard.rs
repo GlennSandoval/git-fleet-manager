@@ -28,6 +28,8 @@ pub(super) struct Dashboard {
     files: FileList,
     diff: Option<DiffView>,
     difftastic: bool,
+    pub(super) lazygit: bool,
+    pub(super) lazygit_error: Option<String>,
     log: log::Log,
     open_links: crate::config::OpenLinks,
     link_preview: Option<Arc<str>>,
@@ -232,6 +234,13 @@ impl Dashboard {
         }
     }
 
+    pub(super) fn lazygit_path(&self) -> Option<&Path> {
+        if !self.lazygit || self.link_preview.is_some() {
+            return None;
+        }
+        Some(&self.snapshot.repositories.get(self.selected)?.path)
+    }
+
     pub(super) fn loading(&self) -> bool {
         self.diff.as_ref().is_some_and(DiffView::pending) || self.log.pending()
     }
@@ -250,6 +259,7 @@ impl Dashboard {
     }
 
     pub(super) fn key(&mut self, key: KeyCode) -> bool {
+        self.lazygit_error = None;
         if self.link_preview.take().is_some() {
             return true;
         }
@@ -447,6 +457,7 @@ impl Dashboard {
                     .failed(repo)
                     .then(|| format!("Fetch failed: {}", repo.path.display()))
             });
+        let warning = self.lazygit_error.as_deref().or(warning.as_deref());
         self.wide_available = !repos.is_empty()
             && area.width >= 80
             && area.height >= 15 + u16::from(warning.is_some());
@@ -464,6 +475,8 @@ impl Dashboard {
             frame.render_widget(message.red(), alert);
         }
         let diff_focused = self.diff.as_ref().is_some_and(|diff| diff.focused);
+        let show_lazygit = self.lazygit_path().is_some();
+        let key_width = area.width - if show_lazygit { 11 } else { 0 };
         let keys = if repos.is_empty() {
             " r refresh  q quit"
         } else if !diff_focused
@@ -485,15 +498,27 @@ impl Dashboard {
             " Tab focus  [/] switch tab  Esc repositories  r refresh  q quit"
         } else if self.active_list == ListPane::History {
             "Tab focus  [/] switch tab  r  q"
-        } else if area.width >= 72 {
+        } else if key_width >= 72 {
             " Tab focus  j/k move  [/] file  Enter/click diff  r refresh  q quit"
-        } else if area.width >= 50 {
+        } else if key_width >= 50 {
             " Tab focus  j/k move  [] file  Enter diff  r  q"
         } else {
             "Tab focus j/k move Enter diff r q"
         };
         let mut keys = Line::from(keys);
-        if self.wide_available {
+        if show_lazygit {
+            if keys.width() > usize::from(key_width) {
+                keys = Line::from(if diff_focused {
+                    "j/k scroll  Esc close"
+                } else if self.active_list == ListPane::History {
+                    "Tab focus  [] tabs  q"
+                } else {
+                    "Tab  j/k  Enter diff  q"
+                });
+            }
+            keys.push_span("  g LazyGit");
+        }
+        if self.wide_available && keys.width() + 10 <= usize::from(footer.width) {
             keys.push_span("  l layout");
         }
         let show_name = usize::from(footer.width) >= keys.width() + 13;

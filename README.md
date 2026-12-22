@@ -122,6 +122,10 @@ The file is optional. Invalid settings stop startup with an error.
 The dashboard watches for changes and rescans every 30 seconds. Press `r` to
 request a local scan without forcing a fetch, or `q` to quit.
 
+If `fleet-dash` detects `lazygit` on startup, press `g` to open LazyGit
+full-screen in the selected repository. Quit LazyGit (`q` by default) to
+return to the dashboard and refresh repository status.
+
 ## Libraries
 
 - `fleet-core` discovers and inspects repositories without modifying them.

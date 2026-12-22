@@ -7,6 +7,7 @@ use std::{
     num::NonZeroUsize,
     panic,
     path::PathBuf,
+    process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -16,6 +17,7 @@ use crossterm::{
         self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers,
     },
     execute,
+    terminal::{EnterAlternateScreen, enable_raw_mode},
 };
 use fleet_core::{DiscoveryOptions, RootConfig};
 use fleet_watch::Monitor;
@@ -38,6 +40,16 @@ The wheel moves through repositories, files or diff lines under the pointer.
 In a diff, use j/k or PgUp/PgDn to scroll, Left/Right to pan and Esc to close.
 Press r to refresh or q to quit.";
 
+fn lazygit_available() -> bool {
+    Command::new("lazygit")
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
 fn main() -> io::Result<()> {
     let mut args = env::args_os().skip(1);
     let mut paths = Vec::new();
@@ -46,6 +58,9 @@ fn main() -> io::Result<()> {
         match arg.to_str() {
             Some("-h" | "--help") => {
                 println!("{USAGE}");
+                if lazygit_available() {
+                    println!("Press g to open LazyGit for the selected repository.");
+                }
                 return Ok(());
             }
             Some("--depth") => {
@@ -91,6 +106,7 @@ fn main() -> io::Result<()> {
 }
 
 fn run(monitor: &Monitor, multiple: bool, mut app: Dashboard) -> io::Result<()> {
+    app.lazygit = lazygit_available();
     let mut terminal = ratatui::try_init()?;
     let restore = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
@@ -131,6 +147,25 @@ fn run(monitor: &Monitor, multiple: bool, mut app: Dashboard) -> io::Result<()> 
                     return Ok(());
                 }
                 KeyCode::Char('r') => monitor.refresh(),
+                KeyCode::Char('g') if key.modifiers.is_empty() => {
+                    let Some(path) = app.lazygit_path() else {
+                        continue;
+                    };
+                    execute!(io::stdout(), DisableMouseCapture)?;
+                    terminal.show_cursor()?;
+                    ratatui::try_restore()?;
+                    let result = Command::new("lazygit").current_dir(path).status();
+                    enable_raw_mode()?;
+                    execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
+                    terminal.clear()?;
+                    app.lazygit_error = match result {
+                        Ok(status) if status.success() => None,
+                        Ok(status) => Some(format!("LazyGit exited: {status}")),
+                        Err(err) => Some(format!("Cannot start LazyGit: {err}")),
+                    };
+                    monitor.refresh();
+                    next = Instant::now();
+                }
                 code if app.key(code) => {}
                 KeyCode::Esc => return Ok(()),
                 _ => continue,
