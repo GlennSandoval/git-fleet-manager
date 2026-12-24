@@ -12,12 +12,18 @@ harness only where repeated setup or verification justifies its maintenance.
 
 ## Existing foundations
 
-- Action UI tests exercise confirmation, cancellation, staging and unstaging
-  against a temporary Git repository, and inspect UI text and Git state.
-- Terminal guard tests use a fake control to check setup and restoration; they
-  do not exercise a running terminal.
+- Ratatui's `TestBackend` checks rendered setup prompts and validation messages
+  and exercises drawing at small terminal sizes.
+- Action UI tests send key events directly to the action handler. They check
+  confirmation text, an unchanged index after cancellation, and the expected
+  index changes after staging and unstaging selected changes.
+- Terminal guard tests use a fake control to check setup and restoration.
 - Git action workflow tests exercise real operations, including preservation of
-  unstaged changes.
+  unstaged changes, checkout rejection and non-fast-forward push rejection
+  against a local bare remote.
+
+None of these checks launches Lazyfleet in a running terminal. The cancellation
+test checks the index, not the working tree or refs.
 
 This is an initial inventory, not a complete coverage audit.
 
@@ -36,18 +42,20 @@ This is an initial inventory, not a complete coverage audit.
    repositories only for explicitly requested manual investigation.
 3. **Prove one end-to-end scenario.** After the inventory, choose a gap and
    launch Lazyfleet in a PTY against a disposable repository. A candidate is to
-   navigate to an action, cancel it, and assert both the visible confirmation
-   and cancellation path and unchanged Git state. Use bounded waits and capture
-   terminal output on failure.
-4. **Add targeted screen-level observability.** Evaluate Ratatui's test backend
-   for deterministic checks of important states and terminal sizes. Assert
-   user-visible meaning rather than complete screens where possible. Screen
-   checks and live-terminal checks provide different evidence; neither replaces
-   the other.
-5. **Expand by risk.** Cover a successful mutation, a rejected or failed action,
-   and preservation of unrelated staged and unstaged work. Use local bare
-   remotes for push scenarios instead of network services. Retain lower-level
-   tests where they provide faster, more precise evidence.
+   navigate to an action and cancel it. Check the visible confirmation and
+   cancellation path, then verify that the index, working tree and refs are
+   unchanged. Use bounded waits and capture terminal output on failure.
+4. **Fill screen-rendering gaps.** Use the existing Ratatui test backend where
+   the inventory finds important states not covered by rendering assertions,
+   such as action confirmation or failure messages. Assert user-visible meaning
+   rather than complete screens where possible. Screen checks and live-terminal
+   checks provide different evidence; neither replaces the other.
+5. **Expand live coverage by risk.** Verify the intended Git state after a
+   successful mutation and check affected Git state after a rejected or failed
+   action. Check that unrelated staged and unstaged work is preserved where
+   expected. Use local bare remotes for push scenarios instead of network
+   services. Retain lower-level tests where they provide faster, more precise
+   evidence.
 6. **Create an agent verification map.** For each change type, identify focused
    checks, prerequisites, what each check proves and misses, and when to use a
    live PTY scenario or a broader check. Automate repetitive setup where the
