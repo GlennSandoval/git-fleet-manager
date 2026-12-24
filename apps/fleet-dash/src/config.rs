@@ -9,12 +9,21 @@ pub(super) enum OpenLinks {
     Never,
 }
 
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum RexScope {
+    All,
+    Session,
+}
+
 #[derive(serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Config {
     pub difftastic: bool,
     pub render_markdown: bool,
     pub open_links: OpenLinks,
+    pub rex_integration: bool,
+    pub rex_scope: RexScope,
     pub auto_fetch: bool,
     pub fetch_interval_minutes: NonZeroU32,
 }
@@ -25,6 +34,8 @@ impl Default for Config {
             difftastic: true,
             render_markdown: true,
             open_links: OpenLinks::Auto,
+            rex_integration: true,
+            rex_scope: RexScope::All,
             auto_fetch: true,
             fetch_interval_minutes: NonZeroU32::new(15).unwrap(),
         }
@@ -76,6 +87,19 @@ mod tests {
                 toml::from_str::<Config>(&format!("fetch_interval_minutes = {value}")).is_err()
             );
         }
+    }
+
+    #[test]
+    fn rex_can_be_disabled_or_restricted_to_the_current_session() {
+        let defaults = toml::from_str::<Config>("").unwrap();
+        assert!(defaults.rex_integration);
+        assert!(matches!(defaults.rex_scope, RexScope::All));
+        let custom =
+            toml::from_str::<Config>("rex_integration = false\nrex_scope = 'session'").unwrap();
+        assert!(!custom.rex_integration);
+        assert!(matches!(custom.rex_scope, RexScope::Session));
+        assert!(toml::from_str::<Config>("rex_scope = 'global'").is_err());
+        assert!(toml::from_str::<Config>("rex_integration = 'false'").is_err());
     }
 
     #[test]

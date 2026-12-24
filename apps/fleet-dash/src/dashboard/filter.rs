@@ -20,15 +20,17 @@ enum Quick {
     Diverged,
     Recent,
     Unseen,
+    Agents,
 }
 
-const OPTIONS: [(char, &str, Option<Quick>); 7] = [
+const OPTIONS: [(char, &str, Option<Quick>); 8] = [
     ('d', "Dirty", Some(Quick::Dirty)),
     ('a', "Ahead", Some(Quick::Ahead)),
     ('b', "Behind", Some(Quick::Behind)),
     ('v', "Diverged", Some(Quick::Diverged)),
     ('r', "Recent (24h)", Some(Quick::Recent)),
     ('u', "Unseen changes", Some(Quick::Unseen)),
+    ('g', "Agents", Some(Quick::Agents)),
     ('c', "Clear quick filter", None),
 ];
 
@@ -69,15 +71,15 @@ impl Filter {
     fn matches(
         &self,
         repo: &MonitoredRepository,
+        agents: &crate::rex::Agents,
         time: i64,
         instant: Instant,
         keep: Option<&RepositoryId>,
     ) -> bool {
         let Some(quick) = self.quick else { return true };
-        if repo.stale {
-            return false;
-        }
         match quick {
+            Quick::Agents => agents.contains(&repo.path),
+            _ if repo.stale => false,
             Quick::Dirty => matches!(state(repo), State::Dirty),
             Quick::Unseen => self.unseen(repo) || keep == Some(&repo.id),
             Quick::Recent => {
@@ -96,6 +98,7 @@ impl Filter {
     pub(super) fn collect(
         &self,
         repos: &[MonitoredRepository],
+        agents: &crate::rex::Agents,
         visible: &mut Vec<usize>,
         keep: Option<&RepositoryId>,
     ) {
@@ -123,7 +126,7 @@ impl Filter {
             }
         };
         visible.extend(repos.iter().enumerate().filter_map(|(i, repo)| {
-            (self.matches(repo, time, instant, keep)
+            (self.matches(repo, agents, time, instant, keep)
                 && (query.is_empty()
                     || contains(&repo.path.to_string_lossy())
                     || matches!(&repo.summary.head, Ok(Head::Branch(name)) if contains(name))))
@@ -145,7 +148,9 @@ impl Filter {
             height,
         );
         let mut block = panel("─Quick filter · Esc cancel", true);
-        if height < needed {
+        if height == OPTIONS.len() as u16 {
+            block = Block::new().borders(Borders::LEFT | Borders::RIGHT);
+        } else if height < needed {
             block = block.borders(Borders::TOP | Borders::LEFT | Borders::RIGHT);
         }
         let rows = OPTIONS
@@ -184,6 +189,8 @@ impl Filter {
         }
         let hints = if editing {
             ["Enter apply  Esc cancel", "Esc cancel"]
+        } else if can_clear && self.quick == Some(Quick::Agents) {
+            ["A attention  f filter  Esc clear", "A attention  Esc clear"]
         } else if can_clear {
             ["/ edit  f filter  Esc clear", "Esc clear"]
         } else {
@@ -296,6 +303,7 @@ impl Dashboard {
         }
         self.filter.collect(
             &self.snapshot.repositories,
+            &self.agents,
             &mut self.visible,
             keep.map(|i| &self.snapshot.repositories[i].id),
         );

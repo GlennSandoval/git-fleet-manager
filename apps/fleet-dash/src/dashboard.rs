@@ -21,6 +21,7 @@ use ratatui::{
 #[derive(Default)]
 pub(super) struct Dashboard {
     snapshot: MonitorSnapshot,
+    pub(super) agents: crate::rex::Agents,
     fetch: Option<AutoFetch>,
     filter: filter::Filter,
     // Selection and mouse rows index this view, never the unfiltered snapshot.
@@ -33,7 +34,8 @@ pub(super) struct Dashboard {
     diff: Option<DiffView>,
     difftastic: bool,
     pub(super) lazygit: bool,
-    pub(super) lazygit_error: Option<String>,
+    pub(super) action_error: Option<String>,
+    pub(super) pending_focus: Option<Arc<crate::rex::Target>>,
     log: log::Log,
     open_links: crate::config::OpenLinks,
     link_preview: Option<Arc<str>>,
@@ -149,13 +151,18 @@ impl Dashboard {
             .get(self.selected)
             .map(|&i| &old_snapshot.repositories[i]);
         let repos = &self.snapshot.repositories;
-        self.filter
-            .collect(repos, &mut self.visible, previous.map(|repo| &repo.id));
+        self.filter.collect(
+            repos,
+            &self.agents,
+            &mut self.visible,
+            previous.map(|repo| &repo.id),
+        );
         let next =
             previous.and_then(|old| self.visible.iter().position(|&i| repos[i].id == old.id));
         if let (Some(old), Some(next)) = (previous, next) {
             self.selected = next;
             let repo = &repos[self.visible[next]];
+            self.log.update_agents(repo, repos, &self.agents);
             if repo.stale || !Arc::ptr_eq(&old.summary, &repo.summary) {
                 self.log.invalidate(repo);
                 let selected = file_at(old, self.files.selected).and_then(|file| {
@@ -188,7 +195,9 @@ impl Dashboard {
         self.active_list = ListPane::Repositories;
         self.clicked_row = None;
         if let Some(&i) = self.visible.get(self.selected) {
-            self.log.invalidate(&self.snapshot.repositories[i]);
+            let repos = &self.snapshot.repositories;
+            self.log.update_agents(&repos[i], repos, &self.agents);
+            self.log.invalidate(&repos[i]);
         }
     }
 
@@ -226,7 +235,7 @@ impl Dashboard {
         }
     }
 
-    fn jump_unseen(&mut self, forward: bool) {
+    fn jump_to(&mut self, forward: bool, matches: impl Fn(&Self, &MonitoredRepository) -> bool) {
         if self.repositories_collapsed {
             return;
         }
@@ -235,7 +244,7 @@ impl Dashboard {
             let offset = if forward { step } else { len - step };
             let next = (self.selected + offset) % len;
             let repo = &self.snapshot.repositories[self.visible[next]];
-            if self.filter.unseen(repo) {
+            if matches(self, repo) {
                 self.select(next, None);
                 break;
             }
@@ -298,7 +307,7 @@ impl Dashboard {
     }
 
     pub(super) fn key(&mut self, key: KeyCode) -> bool {
-        self.lazygit_error = None;
+        self.action_error = None;
         if self.link_preview.take().is_some() {
             return true;
         }
@@ -317,6 +326,7 @@ impl Dashboard {
             }
             return self.set_collapsed(pane, symbol == '-');
         }
+        let diff_focused = self.diff.as_ref().is_some_and(|diff| diff.focused);
         match (key, self.diff.as_mut()) {
             (KeyCode::Char('l'), _) if self.wide_available => {
                 self.layout = match self.layout {
@@ -325,7 +335,31 @@ impl Dashboard {
                     PaneLayout::Split => PaneLayout::Wide,
                 };
             }
-            (KeyCode::Char('n' | 'N'), _) => self.jump_unseen(key == KeyCode::Char('n')),
+            (KeyCode::Char('n' | 'N'), _) => {
+                self.jump_to(key == KeyCode::Char('n'), |app, repo| {
+                    app.filter.unseen(repo)
+                });
+            }
+            (KeyCode::Char('A'), _) => {
+                self.jump_to(true, |app, repo| app.agents.attention(&repo.path));
+            }
+            (KeyCode::Char('G'), _)
+                if self.active_list == ListPane::Repositories && !diff_focused =>
+            {
+                let Some(repo) = self.selected_repo() else {
+                    return false;
+                };
+                match self.agents.at(&repo.path) {
+                    [] => self.action_error = Some("No Rex agent in this checkout".into()),
+                    [agent] => self.pending_focus = Some(Arc::clone(&agent.target)),
+                    _ => {
+                        self.diff = None;
+                        self.log_collapsed = false;
+                        self.log.show_agents();
+                        self.focus_list(ListPane::History);
+                    }
+                }
+            }
             (KeyCode::Tab, _) if self.visible.is_empty() => return false,
             (KeyCode::Tab, Some(diff)) if diff.focused => self.focus_list(ListPane::Repositories),
             (KeyCode::Tab, _) if self.active_list == ListPane::Repositories => {
@@ -356,6 +390,13 @@ impl Dashboard {
             }
             (KeyCode::Left | KeyCode::Right, None) if self.active_list == ListPane::History => {
                 return self.log.pan(if key == KeyCode::Left { -8 } else { 8 });
+            }
+            (KeyCode::Char('G') | KeyCode::Enter, None)
+                if self.active_list == ListPane::History && self.log.selected_agent().is_some() =>
+            {
+                if self.selected_repo().is_some_and(|repo| !repo.stale) {
+                    self.pending_focus = self.log.selected_agent().cloned();
+                }
             }
             (KeyCode::Enter, None) => self.open_diff(true),
             (KeyCode::Esc, Some(_)) => self.diff = None,
@@ -506,7 +547,7 @@ impl Dashboard {
                     .failed(repo)
                     .then(|| format!("Fetch failed: {}", repo.path.display()))
             });
-        let warning = self.lazygit_error.as_deref().or(warning.as_deref());
+        let warning = self.action_error.as_deref().or(warning.as_deref());
         self.wide_available = !repos.is_empty()
             && area.width >= 80
             && area.height >= 15 + u16::from(warning.is_some());
@@ -624,6 +665,7 @@ impl Dashboard {
                 main,
                 repo,
                 all,
+                &self.agents,
                 self.active_list == ListPane::History,
                 self.log_collapsed,
             );
@@ -660,6 +702,12 @@ impl Dashboard {
                     frame.render_widget(Line::from(activity_label(seconds)).right_aligned(), row);
                 }
                 row.width -= 4;
+            }
+            if let Some(agent) = self.agents.label(&all[index].path) {
+                let width = (agent.width() as u16).min(row.width.saturating_sub(12));
+                let badge = Rect::new(row.right() - width, row.y, width, 1);
+                frame.render_widget(agent, badge);
+                row.width -= width + 1;
             }
             draw_repository(
                 frame,
@@ -698,13 +746,27 @@ impl Dashboard {
             " Tab focus  j/k move  [] file  Enter diff  Esc close"
         } else if self.diff.is_some() {
             "Tab focus j/k move [] file Esc"
+        } else if self.active_list == ListPane::History && self.log.selected_agent().is_some() {
+            if key_width >= 56 {
+                " j/k select  Enter/G jump to Rex  [] tabs  Esc repos  q"
+            } else {
+                "j/k select  G jump  q"
+            }
         } else if self.active_list == ListPane::History && footer.width >= 63 {
             " Tab focus  [/] switch tab  Esc repositories  r refresh  q quit"
         } else if self.active_list == ListPane::History {
             "Tab focus  [/] switch tab  r  q"
         } else if self.active_list == ListPane::Repositories {
-            if key_width >= 82 {
-                " / search  f filter  n/N unseen  Tab focus  j/k move  r refresh  q quit"
+            if key_width >= 85
+                && self
+                    .selected_repo()
+                    .is_some_and(|r| self.agents.contains(&r.path))
+            {
+                " G agent  / search  f filter  n/N unseen  A attention  Tab focus  j/k move  r  q"
+            } else if key_width >= 85 {
+                " / search  f filter  n/N unseen  A attention  Tab focus  j/k move  r refresh  q quit"
+            } else if key_width >= 65 {
+                "/ search  f filter  n/N unseen  A attention  Tab  j/k  r  q quit"
             } else if key_width >= 60 {
                 "/ search  f filter  n/N unseen  Tab  j/k  r refresh  q quit"
             } else if key_width >= 34 {

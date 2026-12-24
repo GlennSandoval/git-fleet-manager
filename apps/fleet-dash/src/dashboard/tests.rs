@@ -107,6 +107,42 @@ fn live_search_matches_paths_and_branches_and_cancel_restores_selection() {
 }
 
 #[test]
+fn agent_filter_tracks_live_changes_and_attention_respects_search() {
+    let mut app = Dashboard::default();
+    let snapshot = || MonitorSnapshot {
+        repositories: vec![
+            repo("api", Status::default()),
+            repo("web", Status::default()),
+        ],
+        ..Default::default()
+    };
+    let api = Path::new("/fleet/api");
+    app.agents = crate::rex::Agents::fixture(api, false);
+    app.update(snapshot());
+    type_keys(&mut app, "jA");
+    assert_eq!(app.selected_repo().unwrap().path, Path::new("/fleet/web"));
+    type_keys(&mut app, "f");
+    let menu = screen(&mut app, 34, 8);
+    assert!(menu.contains("g  Agents") && menu.contains("Clear quick filter"));
+    type_keys(&mut app, "g");
+    let view = screen(&mut app, 80, 16);
+    assert!(view.contains("◐ OMP") && view.contains("1 of 1"), "{view}");
+    app.agents = Default::default();
+    app.update(snapshot());
+    assert!(screen(&mut app, 80, 16).contains("No matching repositories"));
+    app.agents = crate::rex::Agents::fixture(api, true);
+    app.update(snapshot());
+    assert_eq!(app.selected_repo().unwrap().path, api);
+    type_keys(&mut app, "fc/web");
+    app.key(KeyCode::Enter);
+    type_keys(&mut app, "A");
+    assert_eq!(app.selected_repo().unwrap().path, Path::new("/fleet/web"));
+    app.key(KeyCode::Esc);
+    type_keys(&mut app, "A");
+    assert_eq!(app.selected_repo().unwrap().path, api);
+}
+
+#[test]
 fn quick_filters_combine_with_search_and_exclude_stale_status() {
     let tracked = |name, ahead, behind| {
         let mut entry = repo(name, Status::default());
@@ -871,7 +907,7 @@ fn empty_history_tabs_are_gray_and_ignore_clicks_and_keys() {
         repositories: vec![repo("api", Status::default())],
         ..Default::default()
     });
-    for offset in [12, 20, 29] {
+    for offset in [12, 20, 29, 41] {
         assert_eq!(tab_color(&mut app, offset), Color::DarkGray);
         let pane = app.mouse_areas.main;
         app.mouse(mouse(
@@ -886,6 +922,84 @@ fn empty_history_tabs_are_gray_and_ignore_clicks_and_keys() {
         app.key(KeyCode::Char(key));
         assert_eq!(tab_color(&mut app, 6), Color::Green);
     }
+}
+
+#[test]
+fn jump_chooses_the_only_agent_or_keeps_the_selected_pane_across_reordering() {
+    let mut app = Dashboard::default();
+    let api = repo("api", Status::default());
+    let snapshot = || MonitorSnapshot {
+        repositories: vec![api.clone()],
+        ..Default::default()
+    };
+    app.update(snapshot());
+    type_keys(&mut app, "G");
+    assert!(app.pending_focus.is_none());
+    assert!(screen(&mut app, 120, 24).contains("No Rex agent"));
+    app.agents = crate::rex::Agents::fixture(&api.path, false);
+    app.update(snapshot());
+    type_keys(&mut app, "G");
+    assert_eq!(app.pending_focus.take().unwrap().pid, Some(42));
+
+    app.agents = crate::rex::Agents::pair(&api.path, false);
+    app.update(snapshot());
+    type_keys(&mut app, "G");
+    assert!(app.pending_focus.is_none());
+    assert!(screen(&mut app, 120, 24).contains("› ▲ OMP"));
+    type_keys(&mut app, "j");
+    assert!(screen(&mut app, 120, 24).contains("› ◐ OMP"));
+    app.agents = crate::rex::Agents::pair(&api.path, true);
+    app.update(snapshot());
+    let view = screen(&mut app, 120, 24);
+    assert!(view.contains("› ◐ OMP"), "{view}");
+    app.key(KeyCode::Enter);
+    assert_eq!(app.pending_focus.take().unwrap().pid, Some(43));
+    let pane = app.mouse_areas.main;
+    app.mouse(mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        pane.x + 4,
+        pane.y + 3,
+    ));
+    type_keys(&mut app, "G");
+    assert_eq!(app.pending_focus.take().unwrap().pid, Some(42));
+}
+
+#[test]
+fn agents_tab_follows_rex_without_git_changes_and_scrolls_at_minimum_size() {
+    let mut app = Dashboard::default();
+    let api = repo("api", Status::default());
+    let snapshot = || MonitorSnapshot {
+        repositories: vec![api.clone()],
+        ..Default::default()
+    };
+    app.update(snapshot());
+    app.agents = crate::rex::Agents::fixture(&api.path, false);
+    app.update(snapshot());
+    type_keys(&mut app, "3[");
+    let view = screen(&mut app, 120, 24);
+    assert!(view.contains("◐ OMP  Working  main  PID 42"), "{view}");
+    type_keys(&mut app, "]");
+    let view = screen(&mut app, 34, 8);
+    let (row, title) = view
+        .lines()
+        .enumerate()
+        .find(|(_, l)| l.contains("Agents"))
+        .unwrap();
+    let col = title.split_once("Agents").unwrap().0.chars().count();
+    app.mouse(mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        col as u16,
+        row as u16,
+    ));
+    app.agents = crate::rex::Agents::fixture(&api.path, true);
+    app.update(snapshot());
+    let view = screen(&mut app, 34, 8);
+    assert!(view.contains("▲ OMP  Blocked: permission"), "{view}");
+    app.key(KeyCode::PageDown);
+    assert!(screen(&mut app, 34, 8).contains("Allow cargo test?"));
+    app.agents = Default::default();
+    app.update(snapshot());
+    assert!(screen(&mut app, 34, 8).contains("No commits yet"));
 }
 
 #[test]
@@ -911,16 +1025,36 @@ fn worktrees_follow_the_checkout_and_show_unwatched_registrations() {
     linked.worktrees = Some(group);
     let mut app = Dashboard::default();
     app.lazygit = true;
-    app.update(MonitorSnapshot {
-        repositories: vec![main, linked],
+    let snapshot = || MonitorSnapshot {
+        repositories: vec![main.clone(), linked.clone()],
         ..Default::default()
-    });
+    };
+    app.update(snapshot());
     type_keys(&mut app, "3[");
     let view = screen(&mut app, 120, 24);
     assert!(view.contains("* main  /fleet/project"), "{view}");
     assert!(view.contains("feature/login  /fleet/feature"), "{view}");
-    assert!(view.contains("detached 12345678 [not watched]  /elsewhere/review"), "{view}");
-    type_keys(&mut app, "1j");
+    assert!(
+        view.contains("detached 12345678 [not watched]  /elsewhere/review"),
+        "{view}"
+    );
+    app.agents = crate::rex::Agents::fixture(Path::new("/fleet/feature"), true);
+    app.update(snapshot());
+    let view = screen(&mut app, 120, 24);
+    assert!(
+        view.contains("feature/login  ▲ OMP  /fleet/feature"),
+        "{view}"
+    );
+    assert_eq!(view.matches("▲ OMP").count(), 2, "{view}");
+    type_keys(&mut app, "]");
+    let view = screen(&mut app, 120, 24);
+    assert!(
+        view.contains("▲ OMP  Blocked: permission  main  PID 42  /fleet/feature"),
+        "{view}"
+    );
+    type_keys(&mut app, "[A");
+    app.agents = Default::default();
+    app.update(snapshot());
     assert_eq!(app.lazygit_path(), Some(Path::new("/fleet/feature")));
     assert!(screen(&mut app, 120, 24).contains("* feature/login"));
     type_keys(&mut app, "3]");

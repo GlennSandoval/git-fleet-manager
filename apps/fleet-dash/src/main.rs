@@ -1,6 +1,7 @@
 mod config;
 mod dashboard;
 mod fetch;
+mod rex;
 
 use std::{
     env, io,
@@ -33,14 +34,17 @@ Fetches remotes once per shared repository on discovery and every 15 minutes by 
 Set auto_fetch = false or change fetch_interval_minutes in ~/.config/fleet-dash/config.toml.
 
 Press / to search repository names, paths and branches. Enter applies, Esc cancels.
-Press f then d dirty, a ahead, b behind, v diverged, r recent (24h), u unseen, or c clear.
+Press f then d dirty, a ahead, b behind, v diverged, r recent (24h), u unseen, g agents, or c clear.
+Press A for the next visible checkout with a blocked, failed or finished Rex agent.
+Press G in Repositories to jump to a Rex agent. In Agents, select with j/k and press Enter or G.
 Press n/N for the next/previous visible checkout with unseen local changes (blue dot).
 Search and quick filters combine. Esc in Repositories clears both.
 Press l to cycle through wide, compact and split layouts when space allows.
 Press Tab to cycle panes, or 1 for Repositories, 2 for Files or 3 for tabs or Diff.
 Click an available tab. Use [ and ] to switch tabs or select a file in other panes.
 Worktrees lists registered paths and branches. * marks the selected checkout.
-In Log, README and Worktrees, use Left/Right to pan across long lines.
+Agents shows Rex sessions for this checkout and its monitored worktrees.
+In Log, README, Worktrees and Agents, use Left/Right to pan across long lines.
 Use Up/Down or k/j to move. Press Enter or click a file to open its diff.
 The wheel moves through repositories, files or diff lines under the pointer.
 In a diff, use j/k or PgUp/PgDn to scroll, Left/Right to pan and Esc to close.
@@ -105,13 +109,19 @@ fn main() -> io::Result<()> {
     let workers = thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
     eprintln!("fleet-dash: scanning repositories...");
     let monitor = Monitor::start_with_worktrees(roots, workers, Duration::from_secs(30))?;
-    let result = run(&monitor, multiple, Dashboard::new(config));
+    let rex = rex::Monitor::start(&config);
+    let result = run(&monitor, rex, multiple, Dashboard::new(config));
     result
         .and(execute!(io::stdout(), DisableMouseCapture))
         .and(ratatui::try_restore())
 }
 
-fn run(monitor: &Monitor, multiple: bool, mut app: Dashboard) -> io::Result<()> {
+fn run(
+    monitor: &Monitor,
+    rex: Option<rex::Monitor>,
+    multiple: bool,
+    mut app: Dashboard,
+) -> io::Result<()> {
     app.lazygit = lazygit_available();
     let mut terminal = ratatui::try_init()?;
     let restore = panic::take_hook();
@@ -123,7 +133,11 @@ fn run(monitor: &Monitor, multiple: bool, mut app: Dashboard) -> io::Result<()> 
     let mut next = Instant::now();
     loop {
         if Instant::now() >= next {
-            app.update(monitor.snapshot());
+            let snapshot = monitor.snapshot();
+            if let Some(rex) = &rex {
+                app.agents = rex.latest(&snapshot);
+            }
+            app.update(snapshot);
             next = Instant::now() + Duration::from_secs(1);
         }
         terminal.draw(|frame| app.draw(frame, multiple))?;
@@ -167,7 +181,7 @@ fn run(monitor: &Monitor, multiple: bool, mut app: Dashboard) -> io::Result<()> 
                     enable_raw_mode()?;
                     execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
                     terminal.clear()?;
-                    app.lazygit_error = match result {
+                    app.action_error = match result {
                         Ok(status) if status.success() => None,
                         Ok(status) => Some(format!("LazyGit exited: {status}")),
                         Err(err) => Some(format!("Cannot start LazyGit: {err}")),
@@ -175,7 +189,11 @@ fn run(monitor: &Monitor, multiple: bool, mut app: Dashboard) -> io::Result<()> 
                     monitor.refresh();
                     next = Instant::now();
                 }
-                code if app.key(code) => {}
+                code if app.key(code) => {
+                    if let Some(target) = app.pending_focus.take() {
+                        app.action_error = target.focus().err();
+                    }
+                }
                 KeyCode::Esc => return Ok(()),
                 _ => continue,
             }

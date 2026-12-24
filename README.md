@@ -47,6 +47,37 @@ auto_fetch = true
 fetch_interval_minutes = 15
 ```
 
+When Rex is available, `fleet-dash` checks local terminal panes across all
+Rex sessions every three seconds. It uses process and program status metadata,
+not terminal output. To limit monitoring to the current Rex session, set
+`rex_scope = "session"` instead of `"all"` in the same file. To disable agent
+monitoring, set `rex_integration = false`. Restart after changing either setting.
+
+Repositories and Worktrees show detected coding agents beside the checkout
+they’re running in. A pane in a nested worktree counts only towards that
+worktree. If several agents share a checkout, the badge shows the number of
+additional agents and the highest-priority state, in this order:
+`✕` error, `▲` blocked, `✓` done, `◐` working, `○` idle
+or `◇` detected without a reported state.
+
+Open **Agents** to see individual coding agents for the selected checkout,
+followed by those in its other monitored worktrees. Each entry shows the
+agent, state, branch and process ID. When the agent reports them, you also
+see the reason it’s blocked, progress, task title and status message. These
+details come from Rex program status reports, not the agent’s conversation.
+
+Press `A` to select the next visible checkout with a blocked, failed or
+finished agent. This changes the dashboard selection, not the focused Rex pane.
+
+Press `G` in Repositories to focus the selected checkout’s agent in Rex.
+If several agents are running there, `G` opens Agents instead. In Agents,
+use `j`/`k`, the arrow keys or a click to select an agent, then press Enter
+or `G` to focus its pane. The dashboard stays open in its original pane.
+
+Jumping within the same Rex session needs no extra setup. Switching sessions
+requires a single Rex app attached to the dashboard’s session with Remote
+Control enabled. If Rex refuses the switch, the dashboard shows the error.
+
 Click a repository row to select it. Use the mouse wheel over the repository
 list to change the selection or over the files to select a changed file.
 
@@ -64,6 +95,7 @@ Press `f`, then choose a quick filter:
 | `v` | Diverged branches (both ahead and behind) |
 | `r` | Activity in the last 24 hours |
 | `u` | Unseen local changes |
+| `g` | Coding agents detected through Rex |
 | `c` | No quick filter (keep the search) |
 
 When a repository changes, its name lights up in cyan for five seconds and
@@ -126,12 +158,15 @@ terminal, the dashboard restores your choice for this session.
 Press Tab to cycle through visible panes, or press `1` for Repositories,
 `2` for Files or `3` for the tabbed pane or an open Diff. The green border
 marks the focused pane. The selected tab stays green when you move focus away.
-Stash, README and Worktrees are greyed out when there are no stashes, no
-`README.md` or no linked worktrees, respectively. If the selected tab becomes
-unavailable, Log opens. Click an available tab or, with the pane focused,
-press `[` or `]` to move between available tabs. Scroll README or Worktrees
-with the mouse wheel, `j`/`k`, the down and up arrows, or Page Down/Page Up.
-Use the left and right arrows to scroll horizontally in Log, README or Worktrees.
+Tabs without content are greyed out. Agents is available when Rex detects
+an agent in the selected checkout or another monitored worktree of the same
+repository. Narrow panes hide Agents when empty. At the smallest widths,
+Stash and README shorten to St and MD to make room for Agents. If the
+selected tab becomes unavailable, Log opens.
+Click an available tab or, with the pane focused, press `[` or `]` to move
+between available tabs. Scroll README, Worktrees or Agents with the mouse
+wheel, `j`/`k`, the down and up arrows, or Page Down/Page Up. Use the left
+and right arrows to scroll horizontally in any tab except Stash.
 In other panes, `[` and `]` select the previous or next file. Use `j`/`k` or
 the down and up arrows to move through repositories or files. Switching
 focus leaves the diff open.
