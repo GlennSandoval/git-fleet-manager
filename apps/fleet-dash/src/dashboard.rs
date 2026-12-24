@@ -149,7 +149,8 @@ impl Dashboard {
             .get(self.selected)
             .map(|&i| &old_snapshot.repositories[i]);
         let repos = &self.snapshot.repositories;
-        self.filter.collect(repos, &mut self.visible);
+        self.filter
+            .collect(repos, &mut self.visible, previous.map(|repo| &repo.id));
         let next =
             previous.and_then(|old| self.visible.iter().position(|&i| repos[i].id == old.id));
         if let (Some(old), Some(next)) = (previous, next) {
@@ -174,6 +175,7 @@ impl Dashboard {
             self.selected = self.selected.min(self.visible.len().saturating_sub(1));
             self.reset_details();
         }
+        self.mark_seen();
     }
 
     fn selected_repo(&self) -> Option<&MonitoredRepository> {
@@ -212,9 +214,31 @@ impl Dashboard {
     fn select(&mut self, next: usize, clicked_row: Option<usize>) {
         self.focus_list(ListPane::Repositories);
         if !self.repositories_collapsed && next != self.selected {
-            self.selected = next;
+            self.selected = if self.filter.unseen_only() {
+                self.visible.remove(self.selected);
+                next - usize::from(next > self.selected)
+            } else {
+                next
+            };
+            self.mark_seen();
             self.reset_details();
             self.clicked_row = clicked_row;
+        }
+    }
+
+    fn jump_unseen(&mut self, forward: bool) {
+        if self.repositories_collapsed {
+            return;
+        }
+        let len = self.visible.len();
+        for step in 1..len {
+            let offset = if forward { step } else { len - step };
+            let next = (self.selected + offset) % len;
+            let repo = &self.snapshot.repositories[self.visible[next]];
+            if self.filter.unseen(repo) {
+                self.select(next, None);
+                break;
+            }
         }
     }
 
@@ -301,6 +325,7 @@ impl Dashboard {
                     PaneLayout::Split => PaneLayout::Wide,
                 };
             }
+            (KeyCode::Char('n' | 'N'), _) => self.jump_unseen(key == KeyCode::Char('n')),
             (KeyCode::Tab, _) if self.visible.is_empty() => return false,
             (KeyCode::Tab, Some(diff)) if diff.focused => self.focus_list(ListPane::Repositories),
             (KeyCode::Tab, _) if self.active_list == ListPane::Repositories => {
@@ -644,6 +669,10 @@ impl Dashboard {
                 multiple,
                 age,
             );
+            if self.filter.unseen(&all[index]) {
+                let x = row.x + u16::from(start + i == self.selected);
+                frame.render_widget("●".light_blue().bold(), Rect::new(x, row.y, 1, 1));
+            }
         }
         self.filter.draw_menu(frame);
     }
@@ -674,8 +703,10 @@ impl Dashboard {
         } else if self.active_list == ListPane::History {
             "Tab focus  [/] switch tab  r  q"
         } else if self.active_list == ListPane::Repositories {
-            if key_width >= 60 {
-                " / search  f filter  Tab focus  j/k move  r refresh  q quit"
+            if key_width >= 82 {
+                " / search  f filter  n/N unseen  Tab focus  j/k move  r refresh  q quit"
+            } else if key_width >= 60 {
+                "/ search  f filter  n/N unseen  Tab  j/k  r refresh  q quit"
             } else if key_width >= 34 {
                 "/ search  f filter  Tab  j/k  r  q"
             } else {

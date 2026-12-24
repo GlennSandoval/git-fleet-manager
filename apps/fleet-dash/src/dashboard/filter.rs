@@ -1,4 +1,4 @@
-use std::time::SystemTime;
+use std::{collections::HashMap, time::SystemTime};
 
 use fleet_core::RepositoryId;
 use ratatui::widgets::Clear;
@@ -19,14 +19,16 @@ enum Quick {
     Behind,
     Diverged,
     Recent,
+    Unseen,
 }
 
-const OPTIONS: [(char, &str, Option<Quick>); 6] = [
+const OPTIONS: [(char, &str, Option<Quick>); 7] = [
     ('d', "Dirty", Some(Quick::Dirty)),
     ('a', "Ahead", Some(Quick::Ahead)),
     ('b', "Behind", Some(Quick::Behind)),
     ('v', "Diverged", Some(Quick::Diverged)),
     ('r', "Recent (24h)", Some(Quick::Recent)),
+    ('u', "Unseen changes", Some(Quick::Unseen)),
     ('c', "Clear quick filter", None),
 ];
 
@@ -46,6 +48,7 @@ pub(super) struct Filter {
     query: String,
     quick: Option<Quick>,
     input: Input,
+    seen: HashMap<RepositoryId, Instant>,
 }
 
 impl Filter {
@@ -53,13 +56,30 @@ impl Filter {
         !self.query.is_empty() || self.quick.is_some()
     }
 
-    fn matches(&self, repo: &MonitoredRepository, time: i64, instant: Instant) -> bool {
+    pub(super) fn unseen(&self, repo: &MonitoredRepository) -> bool {
+        !repo.stale
+            && repo.last_change.is_some()
+            && self.seen.get(&repo.id).copied() != repo.last_change
+    }
+
+    pub(super) fn unseen_only(&self) -> bool {
+        self.quick == Some(Quick::Unseen)
+    }
+
+    fn matches(
+        &self,
+        repo: &MonitoredRepository,
+        time: i64,
+        instant: Instant,
+        keep: Option<&RepositoryId>,
+    ) -> bool {
         let Some(quick) = self.quick else { return true };
         if repo.stale {
             return false;
         }
         match quick {
             Quick::Dirty => matches!(state(repo), State::Dirty),
+            Quick::Unseen => self.unseen(repo) || keep == Some(&repo.id),
             Quick::Recent => {
                 let recent = time - DAY as i64..=time;
                 activity_age(repo, instant).is_some()
@@ -73,12 +93,23 @@ impl Filter {
         }
     }
 
-    pub(super) fn collect(&self, repos: &[MonitoredRepository], visible: &mut Vec<usize>) {
+    pub(super) fn collect(
+        &self,
+        repos: &[MonitoredRepository],
+        visible: &mut Vec<usize>,
+        keep: Option<&RepositoryId>,
+    ) {
         visible.clear();
         if !self.active() {
             visible.extend(0..repos.len());
             return;
         }
+        // Keep the checkout being read until the user leaves it, even after
+        // its dot clears. Live search previews aren't visits.
+        let keep = match &self.input {
+            Input::Search { selection, .. } => selection.as_ref(),
+            _ => keep,
+        };
         let time = now();
         let instant = Instant::now();
         let query = self.query.to_lowercase();
@@ -92,7 +123,7 @@ impl Filter {
             }
         };
         visible.extend(repos.iter().enumerate().filter_map(|(i, repo)| {
-            (self.matches(repo, time, instant)
+            (self.matches(repo, time, instant, keep)
                 && (query.is_empty()
                     || contains(&repo.path.to_string_lossy())
                     || matches!(&repo.summary.head, Ok(Head::Branch(name)) if contains(name))))
@@ -105,7 +136,18 @@ impl Filter {
             return;
         }
         let area = frame.area();
-        let popup = Rect::new((area.width - 30) / 2, (area.height - 8) / 2, 30, 8);
+        let needed = OPTIONS.len() as u16 + 2;
+        let height = needed.min(area.height);
+        let popup = Rect::new(
+            (area.width - 30) / 2,
+            (area.height - height) / 2,
+            30,
+            height,
+        );
+        let mut block = panel("─Quick filter · Esc cancel", true);
+        if height < needed {
+            block = block.borders(Borders::TOP | Borders::LEFT | Borders::RIGHT);
+        }
         let rows = OPTIONS
             .into_iter()
             .map(|(key, label, quick)| {
@@ -118,10 +160,7 @@ impl Filter {
             })
             .collect::<Vec<_>>();
         frame.render_widget(Clear, popup);
-        frame.render_widget(
-            Paragraph::new(rows).block(panel("─Quick filter · Esc cancel", true)),
-            popup,
-        );
+        frame.render_widget(Paragraph::new(rows).block(block), popup);
     }
 
     pub(super) fn draw_footer(&self, frame: &mut Frame, area: Rect, can_clear: bool) -> bool {
@@ -170,9 +209,27 @@ impl Dashboard {
         !matches!(self.filter.input, Input::Normal)
     }
 
+    pub(super) fn mark_seen(&mut self) {
+        if matches!(self.filter.input, Input::Search { .. }) {
+            return;
+        }
+        let Some(&index) = self.visible.get(self.selected) else {
+            return;
+        };
+        let repo = &self.snapshot.repositories[index];
+        if let Some(change) = repo.last_change.filter(|_| !repo.stale) {
+            if let Some(seen) = self.filter.seen.get_mut(&repo.id) {
+                *seen = change;
+            } else {
+                self.filter.seen.insert(repo.id.clone(), change);
+            }
+        }
+    }
+
     pub(super) fn filter_key(&mut self, key: KeyCode) {
         let previous = self.visible.get(self.selected).copied();
         let mut preferred = previous;
+        let mut keep = None;
         match &mut self.filter.input {
             Input::Normal => match key {
                 KeyCode::Char('/') => {
@@ -202,8 +259,8 @@ impl Dashboard {
                     self.filter.query.pop();
                 }
                 KeyCode::Enter => {
+                    keep = previous;
                     self.filter.input = Input::Normal;
-                    return;
                 }
                 KeyCode::Esc => {
                     self.filter.query = std::mem::take(original);
@@ -212,6 +269,7 @@ impl Dashboard {
                         .repositories
                         .iter()
                         .position(|repo| Some(&repo.id) == selection.as_ref());
+                    keep = preferred;
                     self.filter.input = Input::Normal;
                 }
                 _ => return,
@@ -236,8 +294,11 @@ impl Dashboard {
                 self.set_collapsed(ListPane::Repositories, false);
             }
         }
-        self.filter
-            .collect(&self.snapshot.repositories, &mut self.visible);
+        self.filter.collect(
+            &self.snapshot.repositories,
+            &mut self.visible,
+            keep.map(|i| &self.snapshot.repositories[i].id),
+        );
         self.selected = preferred
             .and_then(|i| self.visible.binary_search(&i).ok())
             .unwrap_or(0);
@@ -245,5 +306,6 @@ impl Dashboard {
         if previous != self.visible.get(self.selected).copied() {
             self.reset_details();
         }
+        self.mark_seen();
     }
 }

@@ -250,6 +250,128 @@ fn recent_filter_distinguishes_local_changes_and_commit_dates_from_rescans() {
 }
 
 #[test]
+fn unseen_changes_follow_checkouts_and_reappear_after_another_save() {
+    let mut app = Dashboard::default();
+    let mut snapshot = MonitorSnapshot {
+        repositories: vec![
+            repo("api", Status::default()),
+            repo(
+                "web",
+                Status {
+                    unstaged: vec!["edit".into()],
+                    ..Default::default()
+                },
+            ),
+        ],
+        ..Default::default()
+    };
+    app.update(snapshot.clone());
+    assert!(!screen(&mut app, 100, 24).contains("● web"));
+
+    let change = Instant::now();
+    snapshot.repositories[0].last_change = Some(change);
+    snapshot.repositories[1].last_change = Some(change);
+    app.update(snapshot.clone());
+    let view = screen(&mut app, 100, 24);
+    assert!(view.contains("› api") && view.contains("● web"), "{view}");
+    let row = view.lines().position(|l| l.contains("● web")).unwrap();
+    app.mouse(mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        2,
+        row as u16,
+    ));
+    app.key(KeyCode::Up);
+    snapshot
+        .repositories
+        .insert(0, repo("a", Status::default()));
+    app.update(snapshot.clone());
+    let view = screen(&mut app, 100, 24);
+    assert!(view.contains("› api") && !view.contains("● web"), "{view}");
+
+    snapshot.repositories[2].last_change = Some(change + std::time::Duration::from_secs(1));
+    app.update(snapshot);
+    assert!(screen(&mut app, 100, 24).contains("● web"));
+}
+
+#[test]
+fn unseen_jumps_wrap_both_ways_and_respect_search_and_collapse() {
+    let mut app = Dashboard::default();
+    let mut snapshot = MonitorSnapshot {
+        repositories: ["svc-a", "other", "svc-b", "svc-c", "svc-d"]
+            .map(|name| repo(name, Status::default()))
+            .into(),
+        ..Default::default()
+    };
+    app.update(snapshot.clone());
+    for i in [1, 2, 4] {
+        snapshot.repositories[i].last_change = Some(Instant::now());
+    }
+    app.update(snapshot.clone());
+    type_keys(&mut app, "/svc");
+    app.key(KeyCode::Enter);
+    type_keys(&mut app, "-N");
+    assert!(screen(&mut app, 100, 24).contains("› svc-a"));
+    type_keys(&mut app, "+N");
+    assert!(screen(&mut app, 100, 24).contains("› svc-d"));
+    type_keys(&mut app, "3n");
+    assert!(screen(&mut app, 100, 24).contains("› svc-b"));
+    type_keys(&mut app, "nN");
+    assert!(screen(&mut app, 100, 24).contains("› svc-b"));
+    app.key(KeyCode::Esc);
+    type_keys(&mut app, "N");
+    assert!(screen(&mut app, 100, 24).contains("› other"));
+}
+
+#[test]
+fn unseen_filter_keeps_the_current_checkout_without_consuming_search_previews() {
+    let mut app = Dashboard::default();
+    let mut snapshot = MonitorSnapshot {
+        repositories: ["api", "backend", "frontend", "old"]
+            .map(|name| repo(name, Status::default()))
+            .into(),
+        ..Default::default()
+    };
+    app.update(snapshot.clone());
+    type_keys(&mut app, "f");
+    let menu = screen(&mut app, 34, 8);
+    assert!(menu.contains("Unseen changes") && menu.contains("Clear quick filter"));
+    type_keys(&mut app, "unN");
+    assert!(screen(&mut app, 34, 8).contains("No matching repositories"));
+    for entry in &mut snapshot.repositories[1..] {
+        entry.last_change = Some(Instant::now());
+    }
+    snapshot.repositories[3].stale = true;
+    app.update(snapshot.clone());
+    app.update(snapshot.clone());
+    let view = screen(&mut app, 100, 24);
+    assert!(
+        view.contains("› backend") && view.contains("● frontend"),
+        "{view}"
+    );
+    assert!(view.contains("1 of 2"), "{view}");
+
+    type_keys(&mut app, "/front");
+    app.update(snapshot.clone());
+    assert!(screen(&mut app, 100, 24).contains("›●frontend"));
+    app.key(KeyCode::Esc);
+    let view = screen(&mut app, 100, 24);
+    assert!(
+        view.contains("› backend") && view.contains("● frontend"),
+        "{view}"
+    );
+    type_keys(&mut app, "n");
+    let view = screen(&mut app, 100, 24);
+    assert!(
+        view.contains("› frontend") && view.contains("1 of 1"),
+        "{view}"
+    );
+    app.update(snapshot);
+    assert!(screen(&mut app, 34, 8).contains("› frontend"));
+    type_keys(&mut app, "fcfu");
+    assert!(screen(&mut app, 100, 24).contains("No matching repositories"));
+}
+
+#[test]
 fn activity_fades_without_overwriting_selection_or_git_status() {
     use std::time::Duration;
 

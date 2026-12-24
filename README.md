@@ -63,6 +63,7 @@ Press `f`, then choose a quick filter:
 | `b` | Commits behind upstream |
 | `v` | Diverged branches (both ahead and behind) |
 | `r` | Activity in the last 24 hours |
+| `u` | Unseen local changes |
 | `c` | No quick filter (keep the search) |
 
 When a repository changes, its name lights up in cyan for five seconds and
@@ -73,6 +74,16 @@ These indicators track local activity since startup: branch switches, changes
 to `HEAD` or file status, and saves to already modified or untracked files.
 Rescanning alone does not count. The Recent filter also includes repositories
 whose `HEAD` commit was authored in the last 24 hours, even before startup.
+
+A blue dot to the left of a checkout marks local activity since you last
+selected it in this session. Files already dirty at startup do not count.
+Press `n` for the next marked checkout or `N` for the previous one. Both
+wrap around the list and respect your search and quick filter.
+
+Selecting a checkout clears its dot. Changes to the selected checkout count
+as seen. Live search previews do not clear dots until you press Enter.
+With the Unseen filter (`f` then `u`), the selected checkout stays visible
+until you move to another one.
 
 Quick filters exclude stale repositories. Choose the same filter again to
 turn it off, or press Esc to dismiss the menu. Search and the quick filter

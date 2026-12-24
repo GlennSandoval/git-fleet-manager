@@ -33,7 +33,8 @@ Fetches remotes once per shared repository on discovery and every 15 minutes by 
 Set auto_fetch = false or change fetch_interval_minutes in ~/.config/fleet-dash/config.toml.
 
 Press / to search repository names, paths and branches. Enter applies, Esc cancels.
-Press f then d dirty, a ahead, b behind, v diverged, r recent (24h), or c clear.
+Press f then d dirty, a ahead, b behind, v diverged, r recent (24h), u unseen, or c clear.
+Press n/N for the next/previous visible checkout with unseen local changes (blue dot).
 Search and quick filters combine. Esc in Repositories clears both.
 Press l to cycle through wide, compact and split layouts when space allows.
 Press Tab to cycle panes, or 1 for Repositories, 2 for Files or 3 for tabs or Diff.
