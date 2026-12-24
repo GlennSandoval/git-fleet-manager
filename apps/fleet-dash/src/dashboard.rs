@@ -1,5 +1,6 @@
 mod browser;
 mod diff;
+mod filter;
 mod log;
 
 use std::{borrow::Cow, path::Path, sync::Arc};
@@ -21,6 +22,9 @@ use ratatui::{
 pub(super) struct Dashboard {
     snapshot: MonitorSnapshot,
     fetch: Option<AutoFetch>,
+    filter: filter::Filter,
+    // Selection and mouse rows index this view, never the unfiltered snapshot.
+    visible: Vec<usize>,
     selected: usize,
     active_list: ListPane,
     repositories_collapsed: bool,
@@ -139,12 +143,19 @@ impl Dashboard {
         if let Some(fetch) = &mut self.fetch {
             fetch.tick(&snapshot.repositories, std::time::Instant::now());
         }
-        let previous = self.snapshot.repositories.get(self.selected);
-        let repos = &snapshot.repositories;
-        let next = previous.and_then(|old| repos.iter().position(|repo| repo.id == old.id));
+        let old_snapshot = std::mem::replace(&mut self.snapshot, snapshot);
+        let previous = self
+            .visible
+            .get(self.selected)
+            .map(|&i| &old_snapshot.repositories[i]);
+        let repos = &self.snapshot.repositories;
+        self.filter.observe(&old_snapshot.repositories, repos);
+        self.filter.collect(repos, &mut self.visible);
+        let next =
+            previous.and_then(|old| self.visible.iter().position(|&i| repos[i].id == old.id));
         if let (Some(old), Some(next)) = (previous, next) {
             self.selected = next;
-            let repo = &repos[next];
+            let repo = &repos[self.visible[next]];
             if repo.stale || !Arc::ptr_eq(&old.summary, &repo.summary) {
                 self.log.invalidate(repo);
                 let selected = file_at(old, self.files.selected).and_then(|file| {
@@ -161,20 +172,27 @@ impl Dashboard {
                 }
             }
         } else {
-            self.files = FileList::default();
-            self.diff = None;
-            self.active_list = ListPane::Repositories;
-            self.clicked_row = None;
-            self.selected = self.selected.min(repos.len().saturating_sub(1));
-            if let Some(repo) = repos.get(self.selected) {
-                self.log.invalidate(repo);
-            }
+            self.selected = self.selected.min(self.visible.len().saturating_sub(1));
+            self.reset_details();
         }
-        self.snapshot = snapshot;
+    }
+
+    fn selected_repo(&self) -> Option<&MonitoredRepository> {
+        Some(&self.snapshot.repositories[*self.visible.get(self.selected)?])
+    }
+
+    fn reset_details(&mut self) {
+        self.files = FileList::default();
+        self.diff = None;
+        self.active_list = ListPane::Repositories;
+        self.clicked_row = None;
+        if let Some(&i) = self.visible.get(self.selected) {
+            self.log.invalidate(&self.snapshot.repositories[i]);
+        }
     }
 
     pub(super) fn move_by(&mut self, delta: isize) {
-        let last = self.snapshot.repositories.len().saturating_sub(1);
+        let last = self.visible.len().saturating_sub(1);
         let next = self.selected.saturating_add_signed(delta).min(last);
         self.select(next, None);
     }
@@ -196,16 +214,14 @@ impl Dashboard {
         self.focus_list(ListPane::Repositories);
         if !self.repositories_collapsed && next != self.selected {
             self.selected = next;
+            self.reset_details();
             self.clicked_row = clicked_row;
-            self.log.invalidate(&self.snapshot.repositories[next]);
-            self.files = FileList::default();
-            self.diff = None;
         }
     }
 
     fn scroll_files(&mut self, delta: isize) {
         let next = self.files.selected.saturating_add_signed(delta);
-        let Some(repo) = self.snapshot.repositories.get(self.selected) else {
+        let Some(repo) = self.selected_repo() else {
             return;
         };
         if next != self.files.selected && file_at(repo, next).is_some() {
@@ -220,7 +236,7 @@ impl Dashboard {
         if self.log_collapsed {
             return;
         }
-        let Some(repo) = self.snapshot.repositories.get(self.selected) else {
+        let Some(repo) = self.selected_repo() else {
             return;
         };
         if let Some((kind, path)) = file_at(repo, self.files.selected) {
@@ -238,7 +254,7 @@ impl Dashboard {
         if !self.lazygit || self.link_preview.is_some() {
             return None;
         }
-        Some(&self.snapshot.repositories.get(self.selected)?.path)
+        Some(&self.selected_repo()?.path)
     }
 
     pub(super) fn loading(&self) -> bool {
@@ -263,6 +279,10 @@ impl Dashboard {
         if self.link_preview.take().is_some() {
             return true;
         }
+        if self.filtering() || matches!(key, KeyCode::Char('/' | 'f')) {
+            self.filter_key(key);
+            return true;
+        }
         if let KeyCode::Char(symbol @ ('-' | '+')) = key {
             let pane = if self.diff.as_ref().is_some_and(|diff| diff.focused) {
                 ListPane::History
@@ -282,7 +302,7 @@ impl Dashboard {
                     PaneLayout::Split => PaneLayout::Wide,
                 };
             }
-            (KeyCode::Tab, _) if self.snapshot.repositories.is_empty() => return false,
+            (KeyCode::Tab, _) if self.visible.is_empty() => return false,
             (KeyCode::Tab, Some(diff)) if diff.focused => self.focus_list(ListPane::Repositories),
             (KeyCode::Tab, _) if self.active_list == ListPane::Repositories => {
                 self.focus_list(ListPane::Files);
@@ -318,6 +338,7 @@ impl Dashboard {
             (KeyCode::Esc, None) if self.active_list != ListPane::Repositories => {
                 self.focus_list(ListPane::Repositories);
             }
+            (KeyCode::Esc, None) if self.filter.active() => self.filter_key(key),
             (KeyCode::Char('['), _) => self.scroll_files(-1),
             (KeyCode::Char(']'), _) => self.scroll_files(1),
             (_, Some(diff)) if diff.focused => return diff.key(key),
@@ -333,7 +354,7 @@ impl Dashboard {
                 if self.active_list == ListPane::Repositories =>
             {
                 let page = self.mouse_areas.rows.height as isize;
-                if page == 0 || page as usize >= self.snapshot.repositories.len() {
+                if page == 0 || page as usize >= self.visible.len() {
                     return false;
                 }
                 self.scroll_repositories(if key == KeyCode::PageUp { -page } else { page });
@@ -355,6 +376,9 @@ impl Dashboard {
     }
 
     pub(super) fn mouse(&mut self, event: MouseEvent) -> bool {
+        if self.filtering() {
+            return false;
+        }
         if self.link_preview.is_some() {
             if event.kind == MouseEventKind::Down(MouseButton::Left) {
                 self.link_preview = None;
@@ -429,7 +453,8 @@ impl Dashboard {
         self.files.rows = Rect::default();
         self.log.poll();
         let area = frame.area();
-        let repos = &self.snapshot.repositories;
+        let repos = &self.visible;
+        let all = &self.snapshot.repositories;
         if let Some(url) = &self.link_preview {
             frame.render_widget(
                 Paragraph::new(url.as_ref())
@@ -451,7 +476,7 @@ impl Dashboard {
                     .map(|e| format!("Watch error: {e}"))
             })
             .or_else(|| {
-                let repo = repos.get(self.selected)?;
+                let repo = self.selected_repo()?;
                 self.fetch
                     .as_ref()?
                     .failed(repo)
@@ -474,63 +499,14 @@ impl Dashboard {
         if let Some(message) = warning {
             frame.render_widget(message.red(), alert);
         }
-        let diff_focused = self.diff.as_ref().is_some_and(|diff| diff.focused);
-        let show_lazygit = self.lazygit_path().is_some();
-        let key_width = area.width - if show_lazygit { 11 } else { 0 };
-        let keys = if repos.is_empty() {
-            " r refresh  q quit"
-        } else if !diff_focused
-            && ((self.log_collapsed && self.active_list == ListPane::History)
-                || (self.repositories_collapsed && self.active_list == ListPane::Repositories))
-        {
-            " Tab focus  + expand  r refresh  q"
-        } else if self.log_collapsed {
-            " Tab focus  j/k move  3+ expand Log"
-        } else if diff_focused && area.width >= 64 {
-            " Tab focus  j/k scroll  PgUp/PgDn  ←/→ pan  [] file  Esc close"
-        } else if diff_focused {
-            "Tab focus j/k scroll ←→ Esc close"
-        } else if self.diff.is_some() && area.width >= 58 {
-            " Tab focus  j/k move  [] file  Enter diff  Esc close"
-        } else if self.diff.is_some() {
-            "Tab focus j/k move [] file Esc"
-        } else if self.active_list == ListPane::History && area.width >= 63 {
-            " Tab focus  [/] switch tab  Esc repositories  r refresh  q quit"
-        } else if self.active_list == ListPane::History {
-            "Tab focus  [/] switch tab  r  q"
-        } else if key_width >= 72 {
-            " Tab focus  j/k move  [/] file  Enter/click diff  r refresh  q quit"
-        } else if key_width >= 50 {
-            " Tab focus  j/k move  [] file  Enter diff  r  q"
-        } else {
-            "Tab focus j/k move Enter diff r q"
-        };
-        let mut keys = Line::from(keys);
-        if show_lazygit {
-            if keys.width() > usize::from(key_width) {
-                keys = Line::from(if diff_focused {
-                    "j/k scroll  Esc close"
-                } else if self.active_list == ListPane::History {
-                    "Tab focus  [] tabs  q"
-                } else {
-                    "Tab  j/k  Enter diff  q"
-                });
-            }
-            keys.push_span("  g LazyGit");
+        let can_clear = self.diff.is_none() && self.active_list == ListPane::Repositories;
+        if !self.filter.draw_footer(frame, footer, can_clear) {
+            self.draw_keys(frame, footer);
         }
-        if self.wide_available && keys.width() + 10 <= usize::from(footer.width) {
-            keys.push_span("  l layout");
-        }
-        let show_name = usize::from(footer.width) >= keys.width() + 13;
-        frame.render_widget(keys.light_blue().bold(), footer);
-        if show_name {
-            frame.render_widget(
-                Line::from("fleet-dash ".green().bold()).right_aligned(),
-                footer,
-            );
-        }
-        let Some(repo) = repos.get(self.selected) else {
-            let message = if self.snapshot.errors.is_empty() {
+        let Some(&index) = repos.get(self.selected) else {
+            let message = if !all.is_empty() {
+                "No matching repositories"
+            } else if self.snapshot.errors.is_empty() {
                 "No repositories found. Check the roots and --depth, or press r to rescan."
             } else {
                 "Repository list unavailable. Press r to retry."
@@ -541,9 +517,11 @@ impl Dashboard {
                     .wrap(Wrap { trim: true }),
                 body,
             );
+            self.filter.draw_menu(frame);
             return;
         };
-
+        let repo = &all[index];
+        let diff_focused = self.diff.as_ref().is_some_and(|diff| diff.focused);
         let repos_focused = !diff_focused && self.active_list == ListPane::Repositories;
         let files_focused = !diff_focused && self.active_list == ListPane::Files;
         let layout = match (self.wide_available, self.layout) {
@@ -576,6 +554,7 @@ impl Dashboard {
             } else {
                 let max_files = repos
                     .iter()
+                    .map(|&i| &all[i])
                     .filter(|repo| matches!(state(repo), State::Dirty))
                     .map(|repo| file_count(repo.summary.status.as_ref().unwrap()))
                     .max()
@@ -645,9 +624,82 @@ impl Dashboard {
         };
         self.mouse_areas.first = start;
         self.mouse_areas.details = details;
-        for (i, repo) in repos[start..start + rows].iter().enumerate() {
+        for (i, &index) in repos[start..start + rows].iter().enumerate() {
             let row = Rect::new(list.x, list.y + i as u16, list.width, 1);
-            draw_repository(frame, row, repo, start + i == self.selected, multiple);
+            draw_repository(
+                frame,
+                row,
+                &all[index],
+                start + i == self.selected,
+                multiple,
+            );
+        }
+        self.filter.draw_menu(frame);
+    }
+
+    fn draw_keys(&self, frame: &mut Frame, footer: Rect) {
+        let diff_focused = self.diff.as_ref().is_some_and(|diff| diff.focused);
+        let show_lazygit = self.lazygit_path().is_some();
+        let key_width = footer.width - if show_lazygit { 11 } else { 0 };
+        let keys = if self.visible.is_empty() {
+            " r refresh  q quit"
+        } else if !diff_focused
+            && ((self.log_collapsed && self.active_list == ListPane::History)
+                || (self.repositories_collapsed && self.active_list == ListPane::Repositories))
+        {
+            " Tab focus  + expand  r refresh  q"
+        } else if self.log_collapsed {
+            " Tab focus  j/k move  3+ expand Log"
+        } else if diff_focused && footer.width >= 64 {
+            " Tab focus  j/k scroll  PgUp/PgDn  ←/→ pan  [] file  Esc close"
+        } else if diff_focused {
+            "Tab focus j/k scroll ←→ Esc close"
+        } else if self.diff.is_some() && footer.width >= 58 {
+            " Tab focus  j/k move  [] file  Enter diff  Esc close"
+        } else if self.diff.is_some() {
+            "Tab focus j/k move [] file Esc"
+        } else if self.active_list == ListPane::History && footer.width >= 63 {
+            " Tab focus  [/] switch tab  Esc repositories  r refresh  q quit"
+        } else if self.active_list == ListPane::History {
+            "Tab focus  [/] switch tab  r  q"
+        } else if self.active_list == ListPane::Repositories {
+            if key_width >= 60 {
+                " / search  f filter  Tab focus  j/k move  r refresh  q quit"
+            } else if key_width >= 34 {
+                "/ search  f filter  Tab  j/k  r  q"
+            } else {
+                "/ search  f filter  q"
+            }
+        } else if key_width >= 72 {
+            " Tab focus  j/k move  [/] file  Enter/click diff  r refresh  q quit"
+        } else if key_width >= 50 {
+            " Tab focus  j/k move  [] file  Enter diff  r  q"
+        } else {
+            "Tab focus j/k move Enter diff r q"
+        };
+        let mut keys = Line::from(keys);
+        if show_lazygit {
+            if keys.width() > usize::from(key_width) {
+                keys = Line::from(if diff_focused {
+                    "j/k scroll  Esc close"
+                } else if self.active_list == ListPane::History {
+                    "Tab  [] tabs  q"
+                } else {
+                    "Tab  j/k  Enter diff  q"
+                });
+            }
+            keys.push_span("  g LazyGit");
+        }
+        if self.wide_available && keys.width() + 10 <= usize::from(footer.width) {
+            keys.push_span("  l layout");
+        }
+        let show_name = usize::from(footer.width) >= keys.width() + 13;
+        frame.render_widget(keys.light_blue().bold(), footer);
+        if show_name {
+            frame.render_widget(
+                Line::from("fleet-dash ".green().bold()).right_aligned(),
+                footer,
+            );
         }
     }
 }

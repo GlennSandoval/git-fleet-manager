@@ -44,6 +44,30 @@ fetch_interval_minutes = 15
 Click a repository row to select it. Use the mouse wheel over the repository
 list to change the selection or over the files to select a changed file.
 
+Press `/` to search by repository name, full path or current branch. Matches
+update as you type and ignore case. Press Enter to keep the search or Esc to
+cancel the edit.
+
+Press `f`, then choose a quick filter:
+
+| Key | Show repositories with |
+| --- | --- |
+| `d` | Staged, unstaged or untracked files |
+| `a` | Commits ahead of upstream |
+| `b` | Commits behind upstream |
+| `v` | Diverged branches (both ahead and behind) |
+| `r` | Activity in the last 24 hours |
+| `c` | No quick filter (keep the search) |
+
+Recent activity means the commit at `HEAD` was authored in the last 24 hours,
+or the dashboard saw the branch, checked-out commit or list of changed files
+change during that period in this session. Rescanning alone does not count.
+
+Quick filters exclude stale repositories. Choose the same filter again to
+turn it off, or press Esc to dismiss the menu. Search and the quick filter
+apply together. Press Esc in Repositories with no diff open to clear both.
+Hidden repositories still receive monitoring updates and automatic fetches.
+
 In wide mode, the left column shows the fleet and the selected repository's
 files. The right pane has three tabs: Log shows recent commits, Stash lists
 stashes newest first, and README shows the working tree's root `README.md`

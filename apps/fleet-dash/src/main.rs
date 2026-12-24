@@ -31,6 +31,9 @@ Defaults to the current directory and a search depth of 2 (root = 0).
 Fetches remotes on discovery and every 15 minutes by default.
 Set auto_fetch = false or change fetch_interval_minutes in ~/.config/fleet-dash/config.toml.
 
+Press / to search repository names, paths and branches. Enter applies, Esc cancels.
+Press f then d dirty, a ahead, b behind, v diverged, r recent (24h), or c clear.
+Search and quick filters combine. Esc in Repositories clears both.
 Press l to cycle through wide, compact and split layouts when space allows.
 Press Tab to cycle panes, or 1 for Repositories, 2 for Files or 3 for Log/Stash or Diff.
 Click an available tab. Use [ and ] to switch tabs or select a file in other panes.
@@ -142,10 +145,13 @@ fn run(monitor: &Monitor, multiple: bool, mut app: Dashboard) -> io::Result<()> 
                 _ => continue,
             };
             match key.code {
-                KeyCode::Char('q') => return Ok(()),
                 KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     return Ok(());
                 }
+                code if app.filtering() => {
+                    app.key(code);
+                }
+                KeyCode::Char('q') => return Ok(()),
                 KeyCode::Char('r') => monitor.refresh(),
                 KeyCode::Char('g') if key.modifiers.is_empty() => {
                     let Some(path) = app.lazygit_path() else {

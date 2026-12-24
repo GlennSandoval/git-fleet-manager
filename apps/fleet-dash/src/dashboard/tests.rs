@@ -64,6 +64,194 @@ fn mouse(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
     }
 }
 
+fn type_keys(app: &mut Dashboard, keys: &str) {
+    for c in keys.chars() {
+        app.key(KeyCode::Char(c));
+    }
+}
+
+#[test]
+fn live_search_matches_paths_and_branches_and_cancel_restores_selection() {
+    let mut app = Dashboard::default();
+    app.lazygit = true;
+    let mut web = repo("team/web", Status::default());
+    Arc::get_mut(&mut web.summary).unwrap().head = Ok(Head::Branch("fix/QRg-1".into()));
+    app.update(MonitorSnapshot {
+        repositories: vec![repo("api", Status::default()), web],
+        ..Default::default()
+    });
+    type_keys(&mut app, "/FIX/qrg-1");
+    let view = screen(&mut app, 80, 16);
+    assert!(
+        view.contains("› team/web") && view.contains("1 of 1"),
+        "{view}"
+    );
+    app.key(KeyCode::Char('x'));
+    assert!(screen(&mut app, 34, 8).contains("No matching repositories"));
+    assert!(app.lazygit_path().is_none());
+    app.key(KeyCode::Backspace);
+    assert!(screen(&mut app, 34, 8).contains("› team/web"));
+    app.key(KeyCode::Esc);
+    assert!(screen(&mut app, 80, 16).contains("› api"));
+
+    type_keys(&mut app, "//FLEET/team");
+    app.key(KeyCode::Enter);
+    assert_eq!(app.lazygit_path(), Some(Path::new("/fleet/team/web")));
+    type_keys(&mut app, "/absent");
+    app.key(KeyCode::Esc);
+    assert!(screen(&mut app, 80, 16).contains("1 of 1"));
+    app.key(KeyCode::Esc);
+    assert!(screen(&mut app, 80, 16).contains("2 of 2"));
+}
+
+#[test]
+fn quick_filters_combine_with_search_and_exclude_stale_status() {
+    let tracked = |name, ahead, behind| {
+        let mut entry = repo(name, Status::default());
+        Arc::get_mut(&mut entry.summary).unwrap().upstream = Ok(Some(Upstream {
+            reference: "refs/remotes/origin/main".into(),
+            ahead,
+            behind,
+        }));
+        entry
+    };
+    let mut stale = tracked("svc-stale", 2, 1);
+    stale.stale = true;
+    let mut app = Dashboard::default();
+    app.update(MonitorSnapshot {
+        repositories: vec![
+            tracked("other", 1, 1),
+            tracked("svc-a", 1, 0),
+            tracked("svc-b", 0, 1),
+            tracked("svc-both", 2, 3),
+            repo("svc-local", Status::default()),
+            stale,
+        ],
+        ..Default::default()
+    });
+    type_keys(&mut app, "/svc");
+    app.key(KeyCode::Enter);
+    type_keys(&mut app, "f");
+    assert!(screen(&mut app, 34, 8).contains("Diverged"));
+    app.key(KeyCode::Esc);
+    for (keys, expected) in [
+        ("fa", vec!["svc-a", "svc-both"]),
+        ("fb", vec!["svc-b", "svc-both"]),
+        ("fv", vec!["svc-both"]),
+        ("fd", vec![]),
+        (
+            "fc",
+            vec!["svc-a", "svc-b", "svc-both", "svc-local", "svc-stale"],
+        ),
+    ] {
+        type_keys(&mut app, keys);
+        let view = screen(&mut app, 100, 24);
+        let names = view
+            .lines()
+            .filter_map(|line| {
+                let (left, _) = line.split_once(" → main")?;
+                left.trim_start_matches(['│', '›', ' '])
+                    .split_whitespace()
+                    .next()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(names, expected, "{view}");
+    }
+}
+
+#[test]
+fn filtered_navigation_and_refresh_follow_the_visible_repository() {
+    let dirty = |name| {
+        repo(
+            name,
+            Status {
+                untracked: vec![format!("{name}.rs").into()],
+                ..Default::default()
+            },
+        )
+    };
+    let mut app = Dashboard::default();
+    app.lazygit = true;
+    app.update(MonitorSnapshot {
+        repositories: vec![
+            repo("a", Status::default()),
+            dirty("b"),
+            repo("c", Status::default()),
+            dirty("d"),
+        ],
+        ..Default::default()
+    });
+    type_keys(&mut app, "fd");
+    let view = screen(&mut app, 100, 24);
+    let row = view.lines().position(|l| l.contains("  d →")).unwrap();
+    app.mouse(mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        2,
+        row as u16,
+    ));
+    assert_eq!(app.lazygit_path(), Some(Path::new("/fleet/d")));
+    assert!(screen(&mut app, 34, 8).contains("d.rs"));
+    app.key(KeyCode::PageUp);
+    assert!(screen(&mut app, 34, 8).contains("b.rs"));
+    app.key(KeyCode::Down);
+    app.update(MonitorSnapshot {
+        repositories: vec![dirty("a"), dirty("b"), dirty("d")],
+        ..Default::default()
+    });
+    assert!(screen(&mut app, 100, 24).contains("3 of 3"));
+    app.update(MonitorSnapshot {
+        repositories: vec![repo("a", Status::default()), repo("d", Status::default())],
+        ..Default::default()
+    });
+    assert!(screen(&mut app, 100, 24).contains("No matching repositories"));
+    assert!(app.lazygit_path().is_none());
+    app.update(MonitorSnapshot {
+        repositories: vec![repo("a", Status::default()), dirty("d")],
+        ..Default::default()
+    });
+    assert!(screen(&mut app, 100, 24).contains("d.rs"));
+    type_keys(&mut app, "fd");
+    assert!(screen(&mut app, 100, 24).contains("2 of 2"));
+}
+
+#[test]
+fn recent_filter_distinguishes_local_changes_and_commit_dates_from_rescans() {
+    let author_time = SystemTime::UNIX_EPOCH.elapsed().unwrap().as_secs() as i64 - 3600;
+    let snapshot = |status| {
+        let mut entry = repo("new", Status::default());
+        Arc::get_mut(&mut entry.summary).unwrap().latest_commit = Ok(Some(Commit {
+            id: "0123456789".into(),
+            subject: "Change".into(),
+            author_name: "A".into(),
+            author_email: "a@example.org".into(),
+            author_time,
+        }));
+        MonitorSnapshot {
+            repositories: vec![
+                repo("local", status),
+                entry,
+                repo("quiet", Status::default()),
+            ],
+            ..Default::default()
+        }
+    };
+    let mut app = Dashboard::default();
+    app.update(snapshot(Status::default()));
+    type_keys(&mut app, "fr");
+    app.update(snapshot(Status::default()));
+    let view = screen(&mut app, 100, 24);
+    assert!(view.contains("› new") && view.contains("1 of 1"), "{view}");
+    app.update(snapshot(Status {
+        staged: vec!["edited".into()],
+        ..Default::default()
+    }));
+    let view = screen(&mut app, 100, 24);
+    assert!(
+        view.contains("local →") && view.contains("2 of 2") && !view.contains("quiet"),
+        "{view}"
+    );
+}
+
 #[test]
 fn clicking_a_scrolled_row_accounts_for_warnings_and_keeps_it_under_the_pointer() {
     let mut app = Dashboard::default();
