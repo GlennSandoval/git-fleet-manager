@@ -1,18 +1,19 @@
 # Git Fleet Manager
 
 Git Fleet Manager helps you monitor and manage a collection of local Git
-repositories. Use one of the terminal apps or build your own tools with the
-Rust libraries.
+repositories. Use fleet-dash to monitor your fleet, or build your own tools
+with the Rust libraries.
 
-## Choose a terminal app
+## Dashboard and demo
 
-Install Git and Rust 1.85 or later on a Unix system. Follow the setup and
-usage instructions for the app you need:
+To run either terminal app, install Git and Rust 1.85 or later on a Unix
+system and follow the linked setup instructions:
 
 - [fleet-dash](apps/fleet-dash/README.md) — watch repository and worktree
   status, review changes and track coding agents.
-- [Lazyfleet](apps/lazyfleet/README.md) — browse repositories and run Git
-  actions.
+- [Lazyfleet](apps/lazyfleet/README.md) — a terminal demo that uses the Rust
+  libraries to browse repositories and run selected Git actions. It isn't
+  intended to be a full-featured Git client.
 
 ## Rust libraries
 

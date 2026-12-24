@@ -1,8 +1,8 @@
 # Lazyfleet
 
-Lazyfleet is a terminal interface for browsing and managing fleets of local Git
-repositories. It demonstrates what can be built with the Git Fleet Manager
-libraries.
+Lazyfleet is a terminal demo of what you can build with the Git Fleet Manager
+Rust libraries. It shows how to browse a fleet of local repositories and run
+selected Git actions. It isn't intended to be a full-featured Git client.
 
 ## Get started
 
