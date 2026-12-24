@@ -1,11 +1,9 @@
-use std::{collections::HashMap, time::SystemTime};
+use std::time::SystemTime;
 
 use fleet_core::RepositoryId;
 use ratatui::widgets::Clear;
 
 use super::*;
-
-const DAY: i64 = 24 * 60 * 60;
 
 fn now() -> i64 {
     SystemTime::UNIX_EPOCH
@@ -48,7 +46,6 @@ pub(super) struct Filter {
     query: String,
     quick: Option<Quick>,
     input: Input,
-    changed: HashMap<RepositoryId, i64>,
 }
 
 impl Filter {
@@ -56,43 +53,7 @@ impl Filter {
         !self.query.is_empty() || self.quick.is_some()
     }
 
-    pub(super) fn observe(
-        &mut self,
-        previous: &[MonitoredRepository],
-        repos: &[MonitoredRepository],
-    ) {
-        let time = now();
-        self.changed.retain(|_, at| *at >= time - DAY);
-        for (i, repo) in repos.iter().enumerate() {
-            if repo.stale {
-                continue;
-            }
-            // The monitor orders rows by root and relative path. Discovery can shift indices.
-            let old = previous.get(i).filter(|old| old.id == repo.id).or_else(|| {
-                let index = previous
-                    .binary_search_by(|old| {
-                        old.id
-                            .root_id
-                            .cmp(&repo.id.root_id)
-                            .then_with(|| old.id.relative_path.cmp(&repo.id.relative_path))
-                    })
-                    .ok()?;
-                previous.get(index)
-            });
-            let Some(old) = old else { continue };
-            let (a, b) = (&old.summary, &repo.summary);
-            if !old.stale
-                && !Arc::ptr_eq(a, b)
-                && (a.head.as_ref().ok() != b.head.as_ref().ok()
-                    || a.latest_commit.as_ref().ok() != b.latest_commit.as_ref().ok()
-                    || a.status.as_ref().ok() != b.status.as_ref().ok())
-            {
-                self.changed.insert(repo.id.clone(), time);
-            }
-        }
-    }
-
-    fn matches(&self, repo: &MonitoredRepository, time: i64) -> bool {
+    fn matches(&self, repo: &MonitoredRepository, time: i64, instant: Instant) -> bool {
         let Some(quick) = self.quick else { return true };
         if repo.stale {
             return false;
@@ -100,10 +61,8 @@ impl Filter {
         match quick {
             Quick::Dirty => matches!(state(repo), State::Dirty),
             Quick::Recent => {
-                let recent = time - DAY..=time;
-                self.changed
-                    .get(&repo.id)
-                    .is_some_and(|at| recent.contains(at))
+                let recent = time - DAY as i64..=time;
+                activity_age(repo, instant).is_some()
                     || matches!(&repo.summary.latest_commit, Ok(Some(commit)) if recent.contains(&commit.author_time))
             }
             Quick::Ahead => matches!(&repo.summary.upstream, Ok(Some(up)) if up.ahead > 0),
@@ -121,6 +80,7 @@ impl Filter {
             return;
         }
         let time = now();
+        let instant = Instant::now();
         let query = self.query.to_lowercase();
         let contains = |text: &str| {
             if query.is_ascii() && text.is_ascii() {
@@ -132,7 +92,7 @@ impl Filter {
             }
         };
         visible.extend(repos.iter().enumerate().filter_map(|(i, repo)| {
-            (self.matches(repo, time)
+            (self.matches(repo, time, instant)
                 && (query.is_empty()
                     || contains(&repo.path.to_string_lossy())
                     || matches!(&repo.summary.head, Ok(Head::Branch(name)) if contains(name))))

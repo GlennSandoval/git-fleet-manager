@@ -89,6 +89,7 @@ fn initial_scan_is_synchronous_and_filesystem_events_update_known_repository() {
     assert!(!a.stale);
     assert!(a.error.is_none());
     assert!(a.summary.status.as_ref().unwrap().is_clean());
+    assert!(a.last_change.is_none());
     let copy = monitor.snapshot();
     let copied_a = copy.repositories.iter().find(|repo| repo.id == a.id).unwrap();
     assert!(Arc::ptr_eq(&a.summary, &copied_a.summary));
@@ -107,6 +108,33 @@ fn initial_scan_is_synchronous_and_filesystem_events_update_known_repository() {
     assert!(changed.observed_at >= a.observed_at);
     assert!(Arc::ptr_eq(&unchanged.summary, &b.summary), "an event in one repository should not re-inspect the other");
     assert!(a.summary.status.as_ref().unwrap().is_clean(), "older snapshots must remain unchanged");
+    assert!(unchanged.last_change.is_none());
+    let first_change = changed.last_change.unwrap();
+    fs::write(first.join("new.txt"), "second save").unwrap();
+    wait_for(&monitor, "edit to an already untracked file", |snapshot| {
+        snapshot.repositories.iter().any(|repo| repo.id == a.id
+            && repo.last_change.is_some_and(|at| at > first_change))
+    });
+}
+
+#[test]
+fn rescanning_a_dirty_repository_is_not_activity_but_switching_branch_is() {
+    let temp = TempRoot::new();
+    init(&temp.0);
+    fs::write(temp.0.join("existing"), "before monitoring").unwrap();
+    let monitor = start(&temp.0, LONG_INTERVAL);
+    let initial = monitor.snapshot();
+    monitor.refresh();
+    let refreshed = wait_for(&monitor, "manual rescan", |snapshot| {
+        !Arc::ptr_eq(&initial.repositories[0].summary, &snapshot.repositories[0].summary)
+    });
+    assert!(refreshed.repositories[0].last_change.is_none());
+
+    let output = Command::new("git").arg("-C").arg(&temp.0)
+        .args(["symbolic-ref", "HEAD", "refs/heads/watch-test"]).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    monitor.refresh();
+    wait_for(&monitor, "branch activity", |snapshot| snapshot.repositories[0].last_change.is_some());
 }
 
 #[test]

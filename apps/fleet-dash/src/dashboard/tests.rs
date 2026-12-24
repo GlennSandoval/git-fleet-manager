@@ -18,6 +18,7 @@ fn repo(name: &str, status: Status) -> MonitoredRepository {
         },
         path: path.clone(),
         observed_at: SystemTime::UNIX_EPOCH,
+        last_change: None,
         stale: false,
         error: None,
         summary: Arc::new(Repository {
@@ -217,7 +218,9 @@ fn filtered_navigation_and_refresh_follow_the_visible_repository() {
 #[test]
 fn recent_filter_distinguishes_local_changes_and_commit_dates_from_rescans() {
     let author_time = SystemTime::UNIX_EPOCH.elapsed().unwrap().as_secs() as i64 - 3600;
-    let snapshot = |status| {
+    let snapshot = |last_change| {
+        let mut local = repo("local", Status::default());
+        local.last_change = last_change;
         let mut entry = repo("new", Status::default());
         Arc::get_mut(&mut entry.summary).unwrap().latest_commit = Ok(Some(Commit {
             id: "0123456789".into(),
@@ -227,28 +230,93 @@ fn recent_filter_distinguishes_local_changes_and_commit_dates_from_rescans() {
             author_time,
         }));
         MonitorSnapshot {
-            repositories: vec![
-                repo("local", status),
-                entry,
-                repo("quiet", Status::default()),
-            ],
+            repositories: vec![local, entry, repo("quiet", Status::default())],
             ..Default::default()
         }
     };
     let mut app = Dashboard::default();
-    app.update(snapshot(Status::default()));
+    app.update(snapshot(None));
     type_keys(&mut app, "fr");
-    app.update(snapshot(Status::default()));
+    app.update(snapshot(None));
     let view = screen(&mut app, 100, 24);
     assert!(view.contains("› new") && view.contains("1 of 1"), "{view}");
-    app.update(snapshot(Status {
-        staged: vec!["edited".into()],
-        ..Default::default()
-    }));
+    app.update(snapshot(Some(Instant::now())));
     let view = screen(&mut app, 100, 24);
     assert!(
         view.contains("local →") && view.contains("2 of 2") && !view.contains("quiet"),
         "{view}"
+    );
+}
+
+#[test]
+fn activity_fades_without_overwriting_selection_or_git_status() {
+    use std::time::Duration;
+
+    let mut entry = repo(
+        "api",
+        Status {
+            unstaged: vec!["edit".into()],
+            ..Default::default()
+        },
+    );
+    Arc::get_mut(&mut entry.summary).unwrap().upstream = Ok(Some(Upstream {
+        reference: "refs/remotes/origin/main".into(),
+        ahead: 1,
+        behind: 2,
+    }));
+    let start = Instant::now();
+    entry.last_change = Some(start);
+    let mut terminal = Terminal::new(TestBackend::new(32, 1)).unwrap();
+    for (seconds, text, colour) in [
+        (0, "now", Color::LightCyan),
+        (2, "now", Color::Cyan),
+        (5, "5s", Color::White),
+        (59, "59s", Color::White),
+        (60, "1m", Color::White),
+        (3600, "1h", Color::White),
+        (DAY - 1, "23h", Color::White),
+    ] {
+        let age = activity_age(&entry, start + Duration::from_secs(seconds)).unwrap();
+        assert_eq!(activity_label(age).content, text);
+        terminal
+            .draw(|frame| {
+                draw_repository(frame, frame.area(), &entry, true, false, Some(age));
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(2, 0)].fg, colour);
+        assert_eq!(buffer[(0, 0)].symbol(), "›");
+        assert_eq!(buffer[(31, 0)].fg, Color::Yellow);
+    }
+    assert_eq!(activity_age(&entry, start + Duration::from_secs(DAY)), None);
+    entry.stale = true;
+    assert_eq!(activity_age(&entry, start), None);
+}
+
+#[test]
+fn activity_stays_on_its_repository_in_compact_and_filtered_views() {
+    let mut app = Dashboard::default();
+    let mut active = repo("web", Status::default());
+    active.last_change = Some(Instant::now());
+    app.update(MonitorSnapshot {
+        repositories: vec![repo("api", Status::default()), active],
+        ..Default::default()
+    });
+    let wide = screen(&mut app, 100, 24);
+    assert!(
+        wide.lines()
+            .any(|row| row.contains("web → main") && row.contains("● now│")),
+        "{wide}"
+    );
+    assert!(wide.contains("› api") && wide.contains("1 of 2"), "{wide}");
+    type_keys(&mut app, "/web");
+    app.key(KeyCode::Enter);
+    let small = screen(&mut app, 34, 8);
+    assert!(
+        small
+            .lines()
+            .any(|row| row.contains("› web → main") && row.ends_with("● now│")),
+        "{small}"
     );
 }
 

@@ -59,9 +59,14 @@ Press `f`, then choose a quick filter:
 | `r` | Activity in the last 24 hours |
 | `c` | No quick filter (keep the search) |
 
-Recent activity means the commit at `HEAD` was authored in the last 24 hours,
-or the dashboard saw the branch, checked-out commit or list of changed files
-change during that period in this session. Rescanning alone does not count.
+When a repository changes, its name lights up in cyan for five seconds and
+`now` appears on the right. The highlight fades, and the age updates in
+seconds, minutes or hours for up to 24 hours. Rows stay in place.
+
+These indicators track local activity since startup: branch switches, changes
+to `HEAD` or file status, and saves to already modified or untracked files.
+Rescanning alone does not count. The Recent filter also includes repositories
+whose `HEAD` commit was authored in the last 24 hours, even before startup.
 
 Quick filters exclude stale repositories. Choose the same filter again to
 turn it off, or press Esc to dismiss the menu. Search and the quick filter

@@ -3,7 +3,7 @@ mod diff;
 mod filter;
 mod log;
 
-use std::{borrow::Cow, path::Path, sync::Arc};
+use std::{borrow::Cow, path::Path, sync::Arc, time::Instant};
 
 use crate::fetch::AutoFetch;
 use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
@@ -141,7 +141,7 @@ impl Dashboard {
 
     pub(super) fn update(&mut self, snapshot: MonitorSnapshot) {
         if let Some(fetch) = &mut self.fetch {
-            fetch.tick(&snapshot.repositories, std::time::Instant::now());
+            fetch.tick(&snapshot.repositories, Instant::now());
         }
         let old_snapshot = std::mem::replace(&mut self.snapshot, snapshot);
         let previous = self
@@ -149,7 +149,6 @@ impl Dashboard {
             .get(self.selected)
             .map(|&i| &old_snapshot.repositories[i]);
         let repos = &self.snapshot.repositories;
-        self.filter.observe(&old_snapshot.repositories, repos);
         self.filter.collect(repos, &mut self.visible);
         let next =
             previous.and_then(|old| self.visible.iter().position(|&i| repos[i].id == old.id));
@@ -624,14 +623,25 @@ impl Dashboard {
         };
         self.mouse_areas.first = start;
         self.mouse_areas.details = details;
-        for (i, &index) in repos[start..start + rows].iter().enumerate() {
-            let row = Rect::new(list.x, list.y + i as u16, list.width, 1);
+        let now = Instant::now();
+        let page = &repos[start..start + rows];
+        let show_age = page.iter().any(|&i| activity_age(&all[i], now).is_some());
+        for (i, &index) in page.iter().enumerate() {
+            let mut row = Rect::new(list.x, list.y + i as u16, list.width, 1);
+            let age = activity_age(&all[index], now);
+            if show_age {
+                if let Some(seconds) = age {
+                    frame.render_widget(Line::from(activity_label(seconds)).right_aligned(), row);
+                }
+                row.width -= 4;
+            }
             draw_repository(
                 frame,
                 row,
                 &all[index],
                 start + i == self.selected,
                 multiple,
+                age,
             );
         }
         self.filter.draw_menu(frame);
@@ -800,12 +810,30 @@ fn sync(repo: &MonitoredRepository) -> String {
     }
 }
 
+const DAY: u64 = 24 * 60 * 60;
+
+fn activity_age(repo: &MonitoredRepository, now: Instant) -> Option<u64> {
+    let seconds = now.duration_since(repo.last_change?).as_secs();
+    (!repo.stale && seconds < DAY).then_some(seconds)
+}
+
+fn activity_label(seconds: u64) -> Span<'static> {
+    match seconds {
+        0..=1 => "now".light_cyan().bold(),
+        2..=4 => "now".cyan(),
+        5..=59 => format!("{seconds}s").dark_gray(),
+        60..=3599 => format!("{}m", seconds / 60).dark_gray(),
+        _ => format!("{}h", seconds / 3600).dark_gray(),
+    }
+}
+
 fn draw_repository(
     frame: &mut Frame,
     area: Rect,
     repo: &MonitoredRepository,
     selected: bool,
     multiple: bool,
+    age: Option<u64>,
 ) {
     let path = if repo.id.relative_path.as_os_str().is_empty() {
         repo.path.file_name().unwrap_or(repo.path.as_os_str())
@@ -819,6 +847,11 @@ fn draw_repository(
     if selected {
         name = name.bold().white();
     }
+    name = match age {
+        Some(0..=1) => name.light_cyan().bold(),
+        Some(2..=4) => name.cyan(),
+        _ => name,
+    };
     let name_width = name.width().min(usize::from(area.width / 2)) as u16;
     let label = Rect::new(area.x + 2, area.y, name_width, 1);
     if selected {

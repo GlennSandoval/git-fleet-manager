@@ -20,6 +20,9 @@ pub struct MonitoredRepository {
     pub path: PathBuf,
     pub summary: Arc<Repository>,
     pub observed_at: SystemTime,
+    /// Last local change seen by this monitor, not the time of the last scan.
+    /// Tracks HEAD, staged and working-tree paths, and edits to already dirty files.
+    pub last_change: Option<Instant>,
     pub stale: bool,
     pub error: Option<String>,
 }
@@ -185,11 +188,23 @@ fn observation(id: RepositoryId, repository: Repository, mut old: Option<Monitor
         }
     }
     let observed_at = old.as_ref().map_or_else(SystemTime::now, |previous| SystemTime::now().max(previous.observed_at));
+    let last_change = old.and_then(|previous| {
+        let before = &previous.summary;
+        if !previous.stale && (before.head.as_ref().ok() != repository.head.as_ref().ok()
+            || before.latest_commit.as_ref().ok() != repository.latest_commit.as_ref().ok()
+            || before.status.as_ref().ok() != repository.status.as_ref().ok())
+        {
+            Some(Instant::now())
+        } else {
+            previous.last_change
+        }
+    });
     MonitoredRepository {
         id,
         path: repository.path.clone(),
         summary: Arc::new(repository),
         observed_at,
+        last_change,
         stale: error.is_some(),
         error,
     }
@@ -320,7 +335,7 @@ fn run(
                     full = true;
                 }
                 Message::Event(Ok(event)) => {
-                    if !classify_event(&event, &state.snapshot.repositories, &mut ids) {
+                    if !classify_event(&event, &mut state.snapshot.repositories, &mut ids) {
                         full = true;
                     }
                 }
@@ -348,16 +363,22 @@ fn run(
     }
 }
 // Returns false when discovery is required instead of a targeted query.
-fn classify_event(event: &Event, repositories: &[MonitoredRepository], ids: &mut HashSet<RepositoryId>) -> bool {
+fn classify_event(event: &Event, repositories: &mut [MonitoredRepository], ids: &mut HashSet<RepositoryId>) -> bool {
     if event.need_rescan() { return false; }
     if matches!(event.kind, EventKind::Access(_)) { return true; }
     if event.paths.is_empty() { return false; }
     for path in &event.paths {
         if git_lock(path, repositories) { continue; }
-        let Some(repo) = repositories.iter().find(|repo| path.starts_with(&repo.path)) else { return false; };
+        let Some(repo) = repositories.iter_mut().find(|repo| path.starts_with(&repo.path)) else { return false; };
         let relative = path.strip_prefix(&repo.path).unwrap();
         if relative.as_os_str().is_empty() || relative.components().next() == Some(Component::Normal(".git".as_ref())) {
             return false;
+        }
+        // A second save can leave Git's entire list of changed paths unchanged.
+        if !repo.stale && repo.summary.status.as_ref().is_ok_and(|status| {
+            status.unstaged.iter().chain(&status.untracked).any(|file| file == relative)
+        }) {
+            repo.last_change = Some(Instant::now());
         }
         ids.insert(repo.id.clone());
     }
@@ -403,6 +424,7 @@ mod tests {
             path,
             summary: Arc::clone(&summary),
             observed_at,
+            last_change: None,
             stale: false,
             error: None,
         };

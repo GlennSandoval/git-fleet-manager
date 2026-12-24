@@ -497,7 +497,7 @@ mod tests {
                 status: Err(failed()), latest_commit: Err(failed()), activity: Err(failed()),
                 branches: Err(failed()), remotes: Err(failed()), stash_count: Err(failed()), upstream: Err(failed()),
             }),
-            observed_at: std::time::SystemTime::UNIX_EPOCH, stale: false, error: None,
+            observed_at: std::time::SystemTime::UNIX_EPOCH, last_change: None, stale: false, error: None,
         }
     }
 
