@@ -53,3 +53,19 @@ tree is clean.
 If a refresh fails, `fleet-watch` can keep the previous summary, mark it as
 stale and report the error. `fleet-metadata` doesn't mark a repository as
 missing if the scan is incomplete or can't be compared with the previous scan.
+
+## Licence
+
+You can redistribute and modify Git Fleet Manager, including both terminal
+apps and all four Rust libraries, under the [GNU General Public License](LICENSE),
+version 3 or (at your option) any later version (`GPL-3.0-or-later`).
+Git Fleet Manager comes without any warranty.
+
+## Acknowledgements
+
+Git Fleet Manager builds on code from two open-source projects:
+
+- [LazyGit](https://github.com/jesseduffield/lazygit), by Jesse Duffield and
+  contributors. See the [MIT licence and copyright notice](THIRD_PARTY_NOTICES.md#lazygit).
+- [Zed](https://github.com/zed-industries/zed), by Zed Industries, Inc. and
+  contributors. See [Zed's component licences](THIRD_PARTY_NOTICES.md#zed).
