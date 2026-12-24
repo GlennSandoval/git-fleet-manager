@@ -5,7 +5,7 @@ Upstream notices and licence terms still apply to reused code.
 
 ## LazyGit
 
-**Modification notice — 25 December 2026.** Git Fleet Manager includes code
+Git Fleet Manager includes code
 adapted from LazyGit to monitor and manage multiple Git repositories.
 
 [Upstream licence](https://github.com/jesseduffield/lazygit/blob/master/LICENSE)
@@ -38,5 +38,3 @@ SOFTWARE.
 
 [Zed](https://github.com/zed-industries/zed), developed by Zed Industries,
 Inc. and contributors, served as a reference for the Git libraries.
-A source comparison did not identify directly reused Zed code in `apps/`
-or `crates/`.
