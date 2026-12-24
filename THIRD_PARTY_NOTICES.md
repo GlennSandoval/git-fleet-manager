@@ -1,11 +1,12 @@
 # Third-party notices
 
-**Modification notice — 25 December 2026.** Git Fleet Manager includes code
-adapted from LazyGit and Zed to monitor and manage multiple Git repositories.
-The [GNU GPL version 3 or later](LICENSE) applies to the combined work.
-The original notices and licence terms still apply to upstream code.
+The [MIT License](LICENSE) applies to Git Fleet Manager.
+Upstream notices and licence terms still apply to reused code.
 
 ## LazyGit
+
+**Modification notice — 25 December 2026.** Git Fleet Manager includes code
+adapted from LazyGit to monitor and manage multiple Git repositories.
 
 [Upstream licence](https://github.com/jesseduffield/lazygit/blob/master/LICENSE)
 
@@ -35,9 +36,7 @@ SOFTWARE.
 
 ## Zed
 
-Zed is developed by Zed Industries, Inc. and contributors.
-[Zed's licensing guide](https://github.com/zed-industries/zed#licensing)
-identifies `GPL-3.0-or-later` as the main licence and `Apache-2.0` for
-components marked as such. The
-[Git crate](https://github.com/zed-industries/zed/blob/main/crates/git/Cargo.toml)
-declares `GPL-3.0-or-later`.
+[Zed](https://github.com/zed-industries/zed), developed by Zed Industries,
+Inc. and contributors, served as a reference for the Git libraries.
+A source comparison did not identify directly reused Zed code in `apps/`
+or `crates/`.

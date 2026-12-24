@@ -56,16 +56,14 @@ missing if the scan is incomplete or can't be compared with the previous scan.
 
 ## Licence
 
-You can redistribute and modify Git Fleet Manager, including both terminal
-apps and all four Rust libraries, under the [GNU General Public License](LICENSE),
-version 3 or (at your option) any later version (`GPL-3.0-or-later`).
-Git Fleet Manager comes without any warranty.
+Git Fleet Manager, including both terminal apps and all four Rust libraries,
+is available under the [MIT License](LICENSE).
+See [third-party notices](THIRD_PARTY_NOTICES.md) for upstream terms.
 
 ## Acknowledgements
 
-Git Fleet Manager builds on code from two open-source projects:
-
 - [LazyGit](https://github.com/jesseduffield/lazygit), by Jesse Duffield and
-  contributors. See the [MIT licence and copyright notice](THIRD_PARTY_NOTICES.md#lazygit).
+  contributors, is a source of adapted code. See the
+  [MIT licence and copyright notice](THIRD_PARTY_NOTICES.md#lazygit).
 - [Zed](https://github.com/zed-industries/zed), by Zed Industries, Inc. and
-  contributors. See [Zed's component licences](THIRD_PARTY_NOTICES.md#zed).
+  contributors, served as a [reference](THIRD_PARTY_NOTICES.md#zed).
