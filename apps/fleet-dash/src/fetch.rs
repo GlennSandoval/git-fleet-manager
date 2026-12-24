@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -52,7 +52,8 @@ impl AutoFetch {
             if running == MAX_RUNNING {
                 break;
             }
-            if !eligible(repo) || self.attempts.contains_key(&repo.path) {
+            let key = fetch_key(repo);
+            if !eligible(repo) || self.attempts.contains_key(key) {
                 continue;
             }
             let attempt = match Fetch::start(&repo.path, true) {
@@ -68,16 +69,28 @@ impl AutoFetch {
                     failed: true,
                 },
             };
-            self.attempts.insert(repo.path.clone(), attempt);
+            self.attempts.insert(key.to_owned(), attempt);
         }
     }
 
     pub(super) fn failed(&self, repo: &MonitoredRepository) -> bool {
         eligible(repo)
             && matches!(
-                self.attempts.get(&repo.path),
+                self.attempts.get(fetch_key(repo)),
                 Some(Attempt::Finished { failed: true, .. })
             )
+    }
+}
+
+fn fetch_key(repo: &MonitoredRepository) -> &Path {
+    let Some(group) = &repo.worktrees else {
+        return &repo.path;
+    };
+    // Git lists the main checkout first. Keep its schedule when a linked
+    // checkout is added, but only run fetch in a monitored working tree.
+    match &group.entries {
+        Ok(trees) => &trees[0].path,
+        Err(_) => &group.common_dir,
     }
 }
 

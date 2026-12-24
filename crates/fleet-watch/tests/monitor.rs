@@ -118,6 +118,58 @@ fn initial_scan_is_synchronous_and_filesystem_events_update_known_repository() {
 }
 
 #[test]
+fn registered_checkouts_stay_inside_roots_and_nested_edits_reach_their_own_row() {
+    let temp = TempRoot::new();
+    let main = temp.0.join("project");
+    let sibling = temp.0.join("sibling");
+    let nested = main.join(".trees/nested checkout");
+    let outside = temp.0.join("outside");
+    let replaced = main.join(".trees/replaced");
+    init(&main);
+    let git = |args: &[&str]| {
+        let output = Command::new("git").arg("-C").arg(&main)
+            .env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .args(args).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    };
+    git(&["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "initial", "--allow-empty"]);
+    for path in [&sibling, &nested, &outside, &replaced] {
+        git(&["worktree", "add", "-q", "--detach", path.to_str().unwrap()]);
+    }
+    fs::remove_dir_all(&replaced).unwrap();
+    init(&replaced);
+    let mut primary = root(&main);
+    primary.options.max_depth = 0;
+    let mut other = root(&sibling);
+    other.id = "second".into();
+    let monitor = Monitor::start_with_worktrees(vec![primary, other], NonZeroUsize::MIN, LONG_INTERVAL).unwrap();
+    let snapshot = monitor.snapshot();
+    let repos = &snapshot.repositories;
+    assert_eq!(repos.iter().map(|repo| &repo.path).collect::<Vec<_>>(), [&main, &nested, &sibling]);
+    assert_eq!(repos[1].id, id(".trees/nested checkout"));
+    assert_eq!(repos[2].id.root_id, "second");
+    let group = repos[0].worktrees.as_ref().unwrap();
+    assert!(group.entries.as_ref().unwrap().iter().any(|tree| tree.path == outside));
+    assert!(repos.iter().all(|repo| Arc::ptr_eq(repo.worktrees.as_ref().unwrap(), group)));
+
+    fs::write(nested.join("edit.txt"), "local edit").unwrap();
+    wait_for(&monitor, "nested checkout edit", |snapshot| {
+        snapshot.repositories.iter().any(|repo| repo.path == nested && repo.last_change.is_some()
+            && repo.worktrees.is_some() && repo.summary.status.as_ref().is_ok_and(|status| {
+                status.untracked == [PathBuf::from("edit.txt")]
+            }))
+    });
+    git(&["worktree", "remove", "--force", nested.to_str().unwrap()]);
+    monitor.refresh();
+    wait_for(&monitor, "removed checkout", |snapshot| {
+        snapshot.repositories.len() == 2 && snapshot.repositories.iter().all(|repo| {
+            repo.path != nested && repo.worktrees.as_ref().unwrap().entries.as_ref().unwrap()
+                .iter().all(|tree| tree.path != nested)
+        })
+    });
+}
+
+#[test]
 fn rescanning_a_dirty_repository_is_not_activity_but_switching_branch_is() {
     let temp = TempRoot::new();
     init(&temp.0);

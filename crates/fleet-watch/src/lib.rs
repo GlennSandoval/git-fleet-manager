@@ -7,8 +7,18 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
-use fleet_core::{inspect_repositories, scan_roots, MultiRootFleet, Repository, RepositoryId, RootConfig};
+use fleet_core::{inspect_repositories, scan_roots, IdentifiedRepository, MultiRootFleet, Repository, RepositoryId, RootConfig, Worktree};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+
+/// Git registrations shared by checkouts of the same repository.
+#[derive(Debug)]
+pub struct WorktreeGroup {
+    /// Canonical Git metadata directory shared by the checkouts.
+    pub common_dir: PathBuf,
+    /// Git's complete list, including bare, missing and out-of-root paths.
+    /// Only entries present in the monitor snapshot are monitored checkouts.
+    pub entries: io::Result<Vec<Worktree>>,
+}
 
 /// A repository's most recent usable summary and observation state.
 ///
@@ -19,6 +29,9 @@ pub struct MonitoredRepository {
     pub id: RepositoryId,
     pub path: PathBuf,
     pub summary: Arc<Repository>,
+    /// Available with [`Monitor::start_with_worktrees`] for repositories with
+    /// linked checkouts or a failed registration query.
+    pub worktrees: Option<Arc<WorktreeGroup>>,
     pub observed_at: SystemTime,
     /// Last local change seen by this monitor, not the time of the last scan.
     /// Tracks HEAD, staged and working-tree paths, and edits to already dirty files.
@@ -60,12 +73,34 @@ impl Monitor {
         workers: NonZeroUsize,
         reconcile_interval: Duration,
     ) -> io::Result<Self> {
+        Self::start_inner(roots, workers, reconcile_interval, false)
+    }
+
+    /// Start monitoring and include registered working trees inside the roots.
+    ///
+    /// Normal discovery finds the initial repositories. Their registered
+    /// checkouts can be nested, hidden or beyond the discovery depth. Bare
+    /// repositories and paths outside the canonical roots are not added.
+    pub fn start_with_worktrees(
+        roots: Vec<RootConfig>,
+        workers: NonZeroUsize,
+        reconcile_interval: Duration,
+    ) -> io::Result<Self> {
+        Self::start_inner(roots, workers, reconcile_interval, true)
+    }
+
+    fn start_inner(
+        roots: Vec<RootConfig>,
+        workers: NonZeroUsize,
+        reconcile_interval: Duration,
+        include_worktrees: bool,
+    ) -> io::Result<Self> {
         if reconcile_interval.is_zero() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "reconciliation interval must be nonzero"));
         }
         let fleet = scan_roots(&roots, workers)?;
-        let mut state = State { roots: fleet.roots.clone(), snapshot: MonitorSnapshot::default() };
-        state.apply_scan(fleet);
+        let mut state = State { roots: fleet.roots.clone(), snapshot: MonitorSnapshot::default(), include_worktrees };
+        state.apply_scan(fleet, workers);
         let (sender, receiver) = mpsc::channel();
         let watcher = register_watcher(&state.roots, &sender, &mut state.snapshot);
         let snapshot = Arc::new(Mutex::new(state.snapshot.clone()));
@@ -102,10 +137,16 @@ struct State {
     // whether identities from another scan are comparable.
     roots: Vec<RootConfig>,
     snapshot: MonitorSnapshot,
+    include_worktrees: bool,
 }
 
 impl State {
-    fn apply_scan(&mut self, fleet: MultiRootFleet) {
+    fn apply_scan(&mut self, mut fleet: MultiRootFleet, workers: NonZeroUsize) {
+        let mut groups = if self.include_worktrees {
+            include_registered(&mut fleet, workers)
+        } else {
+            HashMap::new()
+        };
         let previous_roots: HashMap<_, _> = self.roots.iter().map(|r| (&r.id, &r.path)).collect();
         let changed: HashSet<String> = fleet.roots.iter()
             .filter(|r| previous_roots.get(&r.id).is_some_and(|path| *path != &r.path))
@@ -130,7 +171,9 @@ impl State {
             }
             let old = previous.remove(&id);
             let root_error = incomplete.get(&id.root_id).map(|messages| messages.join("; "));
-            repositories.push(observation(id, identified.repository, old, root_error));
+            let mut repo = observation(id, identified.repository, old, root_error);
+            repo.worktrees = groups.remove(&repo.path);
+            repositories.push(repo);
         }
         for (_, mut repo) in previous {
             if let Some(messages) = incomplete.get(&repo.id.root_id) {
@@ -188,7 +231,7 @@ fn observation(id: RepositoryId, repository: Repository, mut old: Option<Monitor
         }
     }
     let observed_at = old.as_ref().map_or_else(SystemTime::now, |previous| SystemTime::now().max(previous.observed_at));
-    let last_change = old.and_then(|previous| {
+    let last_change = old.as_ref().and_then(|previous| {
         let before = &previous.summary;
         if !previous.stale && (before.head.as_ref().ok() != repository.head.as_ref().ok()
             || before.latest_commit.as_ref().ok() != repository.latest_commit.as_ref().ok()
@@ -203,6 +246,7 @@ fn observation(id: RepositoryId, repository: Repository, mut old: Option<Monitor
         id,
         path: repository.path.clone(),
         summary: Arc::new(repository),
+        worktrees: old.and_then(|repo| repo.worktrees),
         observed_at,
         last_change,
         stale: error.is_some(),
@@ -265,6 +309,47 @@ fn register_watcher(roots: &[RootConfig], sender: &mpsc::Sender<Message>, snapsh
     // Keep successful registrations even if another root failed. All roots are
     // registered again on the next reconciliation.
     Some(watcher)
+}
+
+fn include_registered(fleet: &mut MultiRootFleet, workers: NonZeroUsize) -> HashMap<PathBuf, Arc<WorktreeGroup>> {
+    let mut groups = HashMap::new();
+    let mut extra = Vec::new();
+    let mut identities = Vec::new();
+    let discovered: HashSet<_> = fleet.repositories.iter().map(|item| &item.repository.path).collect();
+    for item in &fleet.repositories {
+        let path = &item.repository.path;
+        if groups.contains_key(path) { continue; }
+        let Some(common_dir) = metadata_paths(path).pop() else { continue; };
+        if !common_dir.join("worktrees").is_dir() { continue; }
+        let entries = fleet_core::worktrees(path);
+        if entries.as_ref().is_ok_and(|trees| trees.len() < 2) { continue; }
+        let group = Arc::new(WorktreeGroup { common_dir, entries });
+        groups.insert(path.clone(), Arc::clone(&group));
+        let Ok(trees) = &group.entries else { continue; };
+        for tree in trees {
+            if tree.bare || groups.contains_key(&tree.path) { continue; }
+            let Some(root) = fleet.roots.iter().find(|root| tree.path.starts_with(&root.path)) else { continue; };
+            // A registration can outlive its checkout, or point at a replacement
+            // directory or symlink. Never inspect a different repository there.
+            if fs::canonicalize(&tree.path).as_ref().ok() != Some(&tree.path)
+                || metadata_paths(&tree.path).last() != Some(&group.common_dir)
+            {
+                continue;
+            }
+            groups.insert(tree.path.clone(), Arc::clone(&group));
+            if !discovered.contains(&tree.path) {
+                let relative_path = tree.path.strip_prefix(&root.path).unwrap().to_owned();
+                identities.push(RepositoryId { root_id: root.id.clone(), relative_path });
+                extra.push(tree.path.clone());
+            }
+        }
+    }
+    if !extra.is_empty() {
+        let inspected = inspect_repositories(extra, workers);
+        fleet.repositories.extend(identities.into_iter().zip(inspected.repositories)
+            .map(|(id, repository)| IdentifiedRepository { id, repository }));
+    }
+    groups
 }
 
 fn metadata_paths(repository: &Path) -> Vec<PathBuf> {
@@ -348,7 +433,7 @@ fn run(
         }
         if full {
             match scan_roots(&roots, workers) {
-                Ok(fleet) => state.apply_scan(fleet),
+                Ok(fleet) => state.apply_scan(fleet, workers),
                 Err(error) => state.scan_failed(error),
             }
             // Re-register after every reconciliation: roots can disappear and
@@ -369,7 +454,8 @@ fn classify_event(event: &Event, repositories: &mut [MonitoredRepository], ids: 
     if event.paths.is_empty() { return false; }
     for path in &event.paths {
         if git_lock(path, repositories) { continue; }
-        let Some(repo) = repositories.iter_mut().find(|repo| path.starts_with(&repo.path)) else { return false; };
+        // Root-relative sorting places a nested checkout after its parent.
+        let Some(repo) = repositories.iter_mut().rev().find(|repo| path.starts_with(&repo.path)) else { return false; };
         let relative = path.strip_prefix(&repo.path).unwrap();
         if relative.as_os_str().is_empty() || relative.components().next() == Some(Component::Normal(".git".as_ref())) {
             return false;
@@ -423,6 +509,7 @@ mod tests {
             id: RepositoryId { root_id: root.id.clone(), relative_path: PathBuf::from("repo") },
             path,
             summary: Arc::clone(&summary),
+            worktrees: None,
             observed_at,
             last_change: None,
             stale: false,
@@ -431,6 +518,7 @@ mod tests {
         let mut state = State {
             roots: vec![root.clone()],
             snapshot: MonitorSnapshot { repositories: vec![previous], ..MonitorSnapshot::default() },
+            include_worktrees: false,
         };
         state.apply_scan(MultiRootFleet {
             started_at: observed_at,
@@ -441,7 +529,7 @@ mod tests {
                 root_id: root.id,
                 error: DiscoveryError { path: root.path, error: io::Error::other("discovery failed") },
             }],
-        });
+        }, NonZeroUsize::MIN);
         let repository = &state.snapshot.repositories[0];
         assert!(repository.stale);
         assert!(repository.error.as_ref().unwrap().contains("discovery failed"));

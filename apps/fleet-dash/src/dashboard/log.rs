@@ -23,12 +23,14 @@ enum Tab {
     Log,
     Stash,
     Readme,
+    Worktrees,
 }
 
-const TABS: [(Tab, &str); 3] = [
+const TABS: [(Tab, &str); 4] = [
     (Tab::Log, "Log"),
     (Tab::Stash, "Stash"),
     (Tab::Readme, "README"),
+    (Tab::Worktrees, "Worktrees"),
 ];
 
 #[derive(Default)]
@@ -38,6 +40,7 @@ pub(super) struct Log {
     tab: Tab,
     has_stashes: bool,
     has_readme: bool,
+    has_worktrees: bool,
     dirty: bool,
     tabs: [Rect; TABS.len()],
     visible_links: Vec<(Rect, std::sync::Arc<str>)>,
@@ -189,7 +192,7 @@ impl Log {
     }
 
     pub(super) fn scroll(&mut self, delta: isize) -> bool {
-        if self.tab != Tab::Readme {
+        if !matches!(self.tab, Tab::Readme | Tab::Worktrees) {
             return false;
         }
         self.top = self.top.saturating_add_signed(delta);
@@ -201,6 +204,7 @@ impl Log {
             Tab::Log => true,
             Tab::Stash => self.has_stashes,
             Tab::Readme => self.has_readme,
+            Tab::Worktrees => self.has_worktrees,
         }
     }
 
@@ -238,6 +242,7 @@ impl Log {
         self.dirty = true;
         self.has_stashes = !matches!(repo.summary.stash_count, Ok(0));
         self.has_readme = repo.path.join("README.md").is_file();
+        self.has_worktrees = repo.worktrees.is_some();
         if !self.enabled(self.tab) {
             self.select(Tab::Log);
         }
@@ -268,12 +273,16 @@ impl Log {
         frame: &mut Frame,
         area: Rect,
         repo: &MonitoredRepository,
+        repositories: &[MonitoredRepository],
         focused: bool,
         collapsed: bool,
     ) {
         self.visible_links.clear();
+        let narrow = area.width < 42;
         let mut title = Line::from(Span::raw(if collapsed {
             "─[3]─Log"
+        } else if narrow {
+            "[3]"
         } else {
             "─[3]─"
         }));
@@ -282,7 +291,7 @@ impl Log {
                 break;
             }
             if i != 0 {
-                title.push_span(" - ".reset());
+                title.push_span(if narrow { " " } else { " - " }.reset());
             }
             let x = area.x + 1 + title.width() as u16;
             self.tabs[i] = Rect::new(x, area.y, name.len() as u16, 1);
@@ -309,6 +318,9 @@ impl Log {
         if repo.stale {
             self.dirty = true;
             return frame.render_widget("Repository data is stale".red(), body);
+        }
+        if !collapsed && self.tab == Tab::Worktrees {
+            return self.draw_worktrees(frame, body, repo, repositories);
         }
         if !collapsed && self.tab == Tab::Readme {
             let width = body.width;
@@ -435,6 +447,67 @@ impl Log {
             }
             _ => frame.render_widget("Loading README…".dark_gray(), body),
         }
+    }
+
+    fn draw_worktrees(
+        &mut self,
+        frame: &mut Frame,
+        body: Rect,
+        repo: &MonitoredRepository,
+        repositories: &[MonitoredRepository],
+    ) {
+        let Some(group) = &repo.worktrees else { return };
+        let trees = match &group.entries {
+            Ok(trees) => trees,
+            Err(error) => {
+                return frame.render_widget(format!("Worktrees unavailable: {error}").red(), body);
+            }
+        };
+        let height = usize::from(body.height);
+        if self.path != repo.path {
+            self.path.clone_from(&repo.path);
+            self.left = 0;
+            self.top = trees
+                .iter()
+                .position(|tree| tree.path == repo.path)
+                .unwrap_or(0)
+                .saturating_sub(height / 2);
+        }
+        self.top = self.top.min(trees.len().saturating_sub(height));
+        let lines = trees
+            .iter()
+            .skip(self.top)
+            .take(height)
+            .map(|tree| {
+                let current = tree.path == repo.path;
+                let mut line = Line::from(if current {
+                    "* ".green().bold()
+                } else {
+                    "  ".into()
+                });
+                if tree.bare {
+                    line.push_span("bare".dark_gray());
+                } else if let Some(branch) = &tree.branch {
+                    line.push_span(branch.strip_prefix("refs/heads/").unwrap_or(branch).cyan());
+                } else if tree.detached {
+                    let head = tree.head.as_deref().unwrap_or_default();
+                    line.push_span(format!("detached {head:.8}").yellow());
+                } else {
+                    line.push_span("unknown HEAD".red());
+                }
+                if !tree.bare && !repositories.iter().any(|other| {
+                    other.path == tree.path
+                        && other.worktrees.as_ref().is_some_and(|g| std::sync::Arc::ptr_eq(group, g))
+                }) {
+                    line.push_span(" [not watched]".dark_gray());
+                }
+                line.push_span("  ");
+                line.push_span(tree.path.to_string_lossy());
+                line
+            })
+            .collect();
+        Self::draw_lines(frame, body, lines, &mut self.left);
+        super::draw_scrollbar(frame, body, self.top, trees.len());
     }
 
     fn draw_stashes(&mut self, frame: &mut Frame, body: Rect, repo: &MonitoredRepository) {

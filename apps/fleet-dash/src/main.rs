@@ -28,16 +28,18 @@ const USAGE: &str = "Usage: fleet-dash [--depth N] [DIRECTORY ...]
 
 Watch local Git repositories under one or more non-overlapping directories.
 Defaults to the current directory and a search depth of 2 (root = 0).
-Fetches remotes on discovery and every 15 minutes by default.
+Also watches registered worktrees inside these roots, including nested checkouts.
+Fetches remotes once per shared repository on discovery and every 15 minutes by default.
 Set auto_fetch = false or change fetch_interval_minutes in ~/.config/fleet-dash/config.toml.
 
 Press / to search repository names, paths and branches. Enter applies, Esc cancels.
 Press f then d dirty, a ahead, b behind, v diverged, r recent (24h), or c clear.
 Search and quick filters combine. Esc in Repositories clears both.
 Press l to cycle through wide, compact and split layouts when space allows.
-Press Tab to cycle panes, or 1 for Repositories, 2 for Files or 3 for Log/Stash or Diff.
+Press Tab to cycle panes, or 1 for Repositories, 2 for Files or 3 for tabs or Diff.
 Click an available tab. Use [ and ] to switch tabs or select a file in other panes.
-In Log, use Left/Right to pan across long commit lines.
+Worktrees lists registered paths and branches. * marks the selected checkout.
+In Log, README and Worktrees, use Left/Right to pan across long lines.
 Use Up/Down or k/j to move. Press Enter or click a file to open its diff.
 The wheel moves through repositories, files or diff lines under the pointer.
 In a diff, use j/k or PgUp/PgDn to scroll, Left/Right to pan and Esc to close.
@@ -101,7 +103,7 @@ fn main() -> io::Result<()> {
     let config = config::load()?;
     let workers = thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
     eprintln!("fleet-dash: scanning repositories...");
-    let monitor = Monitor::start(roots, workers, Duration::from_secs(30))?;
+    let monitor = Monitor::start_with_worktrees(roots, workers, Duration::from_secs(30))?;
     let result = run(&monitor, multiple, Dashboard::new(config));
     result
         .and(execute!(io::stdout(), DisableMouseCapture))

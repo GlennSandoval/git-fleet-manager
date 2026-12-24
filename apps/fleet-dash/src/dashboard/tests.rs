@@ -17,6 +17,7 @@ fn repo(name: &str, status: Status) -> MonitoredRepository {
             relative_path: name.into(),
         },
         path: path.clone(),
+        worktrees: None,
         observed_at: SystemTime::UNIX_EPOCH,
         last_change: None,
         stale: false,
@@ -748,7 +749,7 @@ fn empty_history_tabs_are_gray_and_ignore_clicks_and_keys() {
         repositories: vec![repo("api", Status::default())],
         ..Default::default()
     });
-    for offset in [12, 20] {
+    for offset in [12, 20, 29] {
         assert_eq!(tab_color(&mut app, offset), Color::DarkGray);
         let pane = app.mouse_areas.main;
         app.mouse(mouse(
@@ -763,6 +764,65 @@ fn empty_history_tabs_are_gray_and_ignore_clicks_and_keys() {
         app.key(KeyCode::Char(key));
         assert_eq!(tab_color(&mut app, 6), Color::Green);
     }
+}
+
+#[test]
+fn worktrees_follow_the_checkout_and_show_unwatched_registrations() {
+    let mut main = repo("project", Status::default());
+    let mut linked = repo("feature", Status::default());
+    let tree = |path, branch: Option<&str>| fleet_core::Worktree {
+        path,
+        branch: branch.map(|b| format!("refs/heads/{b}")),
+        head: Some("123456789abcdef".into()),
+        bare: false,
+        detached: branch.is_none(),
+    };
+    let group = Arc::new(fleet_watch::WorktreeGroup {
+        common_dir: main.path.join(".git"),
+        entries: Ok(vec![
+            tree(main.path.clone(), Some("main")),
+            tree(linked.path.clone(), Some("feature/login")),
+            tree("/elsewhere/review".into(), None),
+        ]),
+    });
+    main.worktrees = Some(Arc::clone(&group));
+    linked.worktrees = Some(group);
+    let mut app = Dashboard::default();
+    app.lazygit = true;
+    app.update(MonitorSnapshot {
+        repositories: vec![main, linked],
+        ..Default::default()
+    });
+    type_keys(&mut app, "3[");
+    let view = screen(&mut app, 120, 24);
+    assert!(view.contains("* main  /fleet/project"), "{view}");
+    assert!(view.contains("feature/login  /fleet/feature"), "{view}");
+    assert!(view.contains("detached 12345678 [not watched]  /elsewhere/review"), "{view}");
+    type_keys(&mut app, "1j");
+    assert_eq!(app.lazygit_path(), Some(Path::new("/fleet/feature")));
+    assert!(screen(&mut app, 120, 24).contains("* feature/login"));
+    type_keys(&mut app, "3]");
+    let narrow = screen(&mut app, 34, 8);
+    assert!(narrow.contains("No commits yet"), "{narrow}");
+    let (row, title) = narrow
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains("Worktrees"))
+        .unwrap();
+    let column = title.split_once("Worktrees").unwrap().0.chars().count();
+    app.mouse(mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        column as u16,
+        row as u16,
+    ));
+    assert!(screen(&mut app, 34, 8).contains("* feature/login"));
+    app.key(KeyCode::PageDown);
+    assert!(screen(&mut app, 34, 8).contains("detached 12345678"));
+    app.update(MonitorSnapshot {
+        repositories: vec![repo("feature", Status::default())],
+        ..Default::default()
+    });
+    assert!(screen(&mut app, 120, 24).contains("No commits yet"));
 }
 
 #[test]
@@ -1056,7 +1116,7 @@ fn fetch_retries_a_failed_remote_only_after_the_configured_interval() {
     local.git(&["branch", "-M", "main"]);
     local.git(&["remote", "add", "team", "./missing"]);
     let mut entry = repo("local", Status::default());
-    entry.path = local.0.clone();
+    entry.path = std::fs::canonicalize(&local.0).unwrap();
     Arc::get_mut(&mut entry.summary).unwrap().remotes = fleet_core::remotes(&local.0);
     let config = toml::from_str("difftastic = false\nfetch_interval_minutes = 2").unwrap();
     let mut app = Dashboard::new(config);
@@ -1074,6 +1134,16 @@ fn fetch_retries_a_failed_remote_only_after_the_configured_interval() {
         fetch.tick(repos, now);
     }
     assert!(screen(&mut app, 100, 24).contains("Fetch failed:"));
+
+    local.git(&["worktree", "add", "-qb", "linked", "linked"]);
+    let group = Arc::new(fleet_watch::WorktreeGroup {
+        common_dir: local.0.join(".git"),
+        entries: fleet_core::worktrees(&local.0),
+    });
+    let mut linked = app.snapshot.repositories[0].clone();
+    linked.path = local.0.join("linked");
+    linked.worktrees = Some(group);
+    assert!(app.fetch.as_ref().unwrap().failed(&linked));
 
     let remote = TempRepo::new("fetch-team");
     remote.git(&["config", "user.name", "Test"]);

@@ -492,6 +492,7 @@ mod tests {
         fleet_watch::MonitoredRepository {
             id: RepositoryId { root_id: root.into(), relative_path: name.into() },
             path: format!("/{root}/{name}").into(),
+            worktrees: None,
             summary: std::sync::Arc::new(fleet_core::Repository {
                 path: format!("/{root}/{name}").into(), head: Ok(Head::Branch(branch.into())),
                 status: Err(failed()), latest_commit: Err(failed()), activity: Err(failed()),

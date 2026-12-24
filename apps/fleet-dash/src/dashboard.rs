@@ -598,6 +598,7 @@ impl Dashboard {
                 frame,
                 main,
                 repo,
+                all,
                 self.active_list == ListPane::History,
                 self.log_collapsed,
             );

@@ -19,6 +19,12 @@ non-overlapping directories to watch other roots. With multiple roots, the
 number before each repository name is the root's position on the command line.
 Use `--depth N` to change the search depth (default `2`, root `0`).
 
+For each repository it finds, `fleet-dash` also watches registered Git
+worktrees inside any watched root, even in hidden or nested directories or
+beyond `--depth`. Each checkout has its own row in Repositories. Select that
+row to inspect its files, diffs and history or open LazyGit there. Checkouts
+of the same repository share one automatic fetch schedule.
+
 Stale repositories appear first, then dirty working trees, then clean trees
 with outgoing or incoming commits. `↑` and `↓` count commits ahead of and
 behind the locally known upstream. `none` means there is no upstream. Stale
@@ -74,9 +80,14 @@ apply together. Press Esc in Repositories with no diff open to clear both.
 Hidden repositories still receive monitoring updates and automatic fetches.
 
 In wide mode, the left column shows the fleet and the selected repository's
-files. The right pane has three tabs: Log shows recent commits, Stash lists
-stashes newest first, and README shows the working tree's root `README.md`
-if present. `fleet-dash` tries `leaf`, then `glow`, then `bat` on your
+files. In the right pane, Log shows recent commits and Stash lists stashes
+newest first. Worktrees lists registered paths and branches, or a short commit
+ID for a detached `HEAD`. `*` marks the selected checkout. Missing checkouts
+and those outside watched roots appear as `[not watched]`. To monitor an
+external checkout, include its directory as another root at startup.
+
+README shows the working tree's root `README.md` if present.
+`fleet-dash` tries `leaf`, then `glow`, then `bat` on your
 `PATH`. Leaf and Glow render Markdown, while bat highlights the Markdown
 source. If none works, the tab shows plain text.
 When Leaf or Glow renders the README, left-click an underlined HTTP or HTTPS
@@ -95,21 +106,21 @@ set `render_markdown = false` in `~/.config/fleet-dash/config.toml`
 and restart `fleet-dash`. Set it to `true` or omit it to restore rendering.
 
 Press `l` (lowercase L) to cycle through wide, compact and split layouts.
-Compact mode stacks Repositories, Files and Log/Stash/README from top to bottom.
+Compact mode stacks Repositories, Files and the tabbed pane from top to bottom.
 Split mode puts Repositories on the left third of the top row and Files on
-the right two thirds. Log/Stash/README spans the full width below them.
+the right two thirds. The tabbed pane spans the full width below them.
 Narrow or short terminals always use compact mode. When you enlarge the
 terminal, the dashboard restores your choice for this session.
 
 Press Tab to cycle through visible panes, or press `1` for Repositories,
-`2` for Files or `3` for Log/Stash/README or an open Diff. The green border marks
-the focused pane. The selected tab stays green when you move focus away.
-Stash is greyed out when there are no stashes, and README is greyed out when
-there is no `README.md`. If the selected tab becomes unavailable, Log opens.
-Click an available tab or, with the pane focused, press `[` or `]` to move
-between available tabs. Scroll the README with the mouse wheel, `j`/`k`, the down
-and up arrows, or Page Down/Page Up. Use the left and right arrow keys to
-scroll horizontally in Log or README.
+`2` for Files or `3` for the tabbed pane or an open Diff. The green border
+marks the focused pane. The selected tab stays green when you move focus away.
+Stash, README and Worktrees are greyed out when there are no stashes, no
+`README.md` or no linked worktrees, respectively. If the selected tab becomes
+unavailable, Log opens. Click an available tab or, with the pane focused,
+press `[` or `]` to move between available tabs. Scroll README or Worktrees
+with the mouse wheel, `j`/`k`, the down and up arrows, or Page Down/Page Up.
+Use the left and right arrows to scroll horizontally in Log, README or Worktrees.
 In other panes, `[` and `]` select the previous or next file. Use `j`/`k` or
 the down and up arrows to move through repositories or files. Switching
 focus leaves the diff open.
@@ -124,7 +135,7 @@ The Repositories and Files borders show the selected row and total, for
 example `3 of 12`. A `▐` on the right border shows your scroll position in
 a list or diff when there are more rows than fit on screen.
 
-Click a file or press Enter to open its diff in the Log/Stash/README pane. Use `[`/`]`
+Click a file or press Enter to open its diff in the tabbed pane. Use `[`/`]`
 or click another file to switch diffs. Staged rows compare the index with
 `HEAD`; unstaged rows compare the working tree with the index. A file
 can appear in both groups. Deleted files show removed lines, and untracked
@@ -132,7 +143,7 @@ files show additions without staging them. Git may show a summary for binary
 files. Scroll with the wheel, or focus the diff and use `j`/`k` or Page Up/Page
 Down. Use the left and right arrows to pan across long lines. Press Esc to
 close the diff. With no diff open, Esc returns to Repositories from Files
-or Log/Stash/README.
+or the tabbed pane.
 
 By default, `fleet-dash` checks whether `difft -V` identifies Difftastic on
 your `PATH` at startup. If so, it shows inline Difftastic diffs. Otherwise,
