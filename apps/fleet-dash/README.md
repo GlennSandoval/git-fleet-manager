@@ -195,6 +195,33 @@ Set `open_links = "never"` to always show URLs, or `open_links = "always"`
 to open the browser on the machine running `fleet-dash`, even when connected
 remotely.
 
+## Resume the dashboard in Rex
+
+When the Rex server restarts, it can reopen `fleet-dash` in the same working
+directory with the original arguments. The dashboard rescans the repositories
+and uses your current configuration, including automatic fetching. It starts
+with the default view, not the previous selection, filters or diff.
+
+Rex requires a [trust rule](https://www.superlogical.com/rex/docs/customize/resume-rules).
+For example, after installing `fleet-dash` with Cargo, add this rule to
+`~/.config/rex/init.lua` to allow `fleet-dash` with no arguments when run
+from `~/repos` or a directory below it:
+
+```lua
+rex.set("resume.trust.fleet-dash", {
+  command = { os.getenv("HOME") .. "/.cargo/bin/fleet-dash" },
+  dir = "~/repos",
+})
+```
+
+Use the absolute path to your installed executable. If you run
+`fleet-dash --depth 3 .`, add `"--depth", "3", "."` after the executable in
+`command`. Match each argument exactly and trust only roots you control.
+Run `rex config check`, then `rex config reload`.
+
+Quit normally to clear the resume request. Set `rex_integration = false` to
+disable both resume reporting and agent monitoring.
+
 ## Monitor coding agents with Rex
 
 When Rex is available, `fleet-dash` checks local terminal panes across all

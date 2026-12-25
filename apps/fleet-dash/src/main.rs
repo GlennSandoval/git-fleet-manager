@@ -1,6 +1,7 @@
 mod config;
 mod dashboard;
 mod fetch;
+mod resume;
 mod rex;
 
 use std::{
@@ -61,6 +62,12 @@ fn lazygit_available() -> bool {
 }
 
 fn main() -> io::Result<()> {
+    let token = env::var_os("OSC7577_TOKEN");
+    if token.is_some() {
+        // SAFETY: still single-threaded. Git helpers and other children must not
+        // inherit the ability to register a command for this terminal.
+        unsafe { env::remove_var("OSC7577_TOKEN") };
+    }
     let mut args = env::args_os().skip(1);
     let mut paths = Vec::new();
     let mut depth = 2;
@@ -110,7 +117,21 @@ fn main() -> io::Result<()> {
     eprintln!("fleet-dash: scanning repositories...");
     let monitor = Monitor::start_with_worktrees(roots, workers, Duration::from_secs(30))?;
     let rex = rex::Monitor::start(&config);
-    let result = run(&monitor, rex, multiple, Dashboard::new(config));
+    let resume = token
+        .filter(|_| config.rex_integration)
+        .and_then(resume::Resume::new);
+    let result = run(
+        &monitor,
+        rex,
+        multiple,
+        Dashboard::new(config),
+        resume.as_ref(),
+    );
+    if result.is_ok() {
+        if let Some(resume) = resume {
+            resume.clear();
+        }
+    }
     result
         .and(execute!(io::stdout(), DisableMouseCapture))
         .and(ratatui::try_restore())
@@ -121,6 +142,7 @@ fn run(
     rex: Option<rex::Monitor>,
     multiple: bool,
     mut app: Dashboard,
+    resume: Option<&resume::Resume>,
 ) -> io::Result<()> {
     app.lazygit = lazygit_available();
     let mut terminal = ratatui::try_init()?;
@@ -130,6 +152,9 @@ fn run(
         restore(info);
     }));
     execute!(io::stdout(), EnableMouseCapture)?;
+    if let Some(resume) = resume {
+        resume.report();
+    }
     let mut next = Instant::now();
     loop {
         if Instant::now() >= next {
@@ -180,6 +205,9 @@ fn run(
                     let result = Command::new("lazygit").current_dir(path).status();
                     enable_raw_mode()?;
                     execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
+                    if let Some(resume) = resume {
+                        resume.report();
+                    }
                     terminal.clear()?;
                     app.action_error = match result {
                         Ok(status) if status.success() => None,
