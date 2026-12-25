@@ -4,15 +4,13 @@ Git Fleet Manager helps you monitor and manage a collection of local Git
 repositories. Use fleet-dash to monitor your fleet, or build your own tools
 with the Rust libraries.
 
-<p align="center">
-  Git log view
-  <img src="./docs/images/git-log.png" alt="Git log view">
-</p>
+**Git log view**
 
-<p align="center">
-  README preview
-  <img src="./docs/images/readme-preview.png" alt="README preview" >
-</p>
+![Git log view](docs/images/git-log.png)
+
+**README preview**
+
+![README preview](docs/images/readme-preview.png)
 
 ## Who is this for?
 Vibe coded by me, for me.
