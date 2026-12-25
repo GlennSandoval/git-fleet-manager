@@ -4,10 +4,21 @@ Git Fleet Manager helps you monitor and manage a collection of local Git
 repositories. Use fleet-dash to monitor your fleet, or build your own tools
 with the Rust libraries.
 
+<p align="center">
+  Git log view
+  <img src="./docs/images/git-log.png" alt="Git log view">
+</p>
+
+<p align="center">
+  README preview
+  <img src="./docs/images/readme-preview.png" alt="README preview" >
+</p>
+
 ## Who is this for?
 Vibe coded by me, for me.
 
-It fits my current worflow which is to use omp / opencode / pi in [Rex](https://www.superlogical.com/rex).
+It fits my current worflow which is to use omp / opencode / pi in 
+[Rex](https://www.superlogical.com/rex) on a Mac.
 
 ## Dashboard and demo
 
