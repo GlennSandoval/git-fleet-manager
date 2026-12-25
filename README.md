@@ -4,6 +4,11 @@ Git Fleet Manager helps you monitor and manage a collection of local Git
 repositories. Use fleet-dash to monitor your fleet, or build your own tools
 with the Rust libraries.
 
+## Who is this for?
+Vibe coded by me, for me.
+
+It fits my current worflow which is to use omp / opencode / pi in [Rex](https://www.superlogical.com/rex).
+
 ## Dashboard and demo
 
 To run either terminal app, install Git and Rust 1.85 or later on a Unix
